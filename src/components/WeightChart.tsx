@@ -7,23 +7,37 @@ interface WeightChartProps {
   targetWeightKg: number | null;
 }
 
+function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[i];
+    const p1 = points[i + 1];
+    const midX = ((p0.x + p1.x) / 2).toFixed(1);
+    d += ` C ${midX} ${p0.y.toFixed(1)}, ${midX} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+  }
+  return d;
+}
+
 export function WeightChart({ logs, targetWeightKg }: WeightChartProps) {
   if (logs.length === 0) return null;
 
   const chronological = [...logs]
     .sort((a, b) => a.recorded_at.localeCompare(b.recorded_at))
     .slice(-14);
+
   const weights = chronological.map((l) => l.weight_kg);
   if (targetWeightKg && targetWeightKg > 0) {
     weights.push(targetWeightKg);
   }
-  const minW = Math.min(...weights) - 1;
-  const maxW = Math.max(...weights) + 1;
-  const span = Math.max(2, maxW - minW);
+  const minW = Math.min(...weights) - 0.8;
+  const maxW = Math.max(...weights) + 0.8;
+  const span = Math.max(1.8, maxW - minW);
 
-  const w = 320;
-  const h = 110;
-  const padX = 16;
+  const w = 340;
+  const h = 116;
+  const padX = 14;
   const padY = 14;
   const innerW = w - padX * 2;
   const innerH = h - padY * 2;
@@ -41,12 +55,25 @@ export function WeightChart({ logs, targetWeightKg }: WeightChartProps) {
     date: item.recorded_at,
   }));
 
-  const polylinePoints = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const linePath = buildSmoothPath(points);
+  const last = points[points.length - 1];
+  const first = points[0];
+  const areaPath =
+    points.length > 1
+      ? `${linePath} L ${last.x.toFixed(1)} ${(h - padY).toFixed(1)} L ${first.x.toFixed(1)} ${(h - padY).toFixed(1)} Z`
+      : '';
   const targetY = targetWeightKg && targetWeightKg > 0 ? toY(targetWeightKg) : null;
 
   return (
     <div className="pt-2">
-      <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-28 overflow-visible">
+      <svg viewBox={`0 0 ${w} ${h}`} className="h-28 w-full overflow-visible">
+        <defs>
+          <linearGradient id="weightAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#10B981" stopOpacity="0.26" />
+            <stop offset="100%" stopColor="#10B981" stopOpacity="0.0" />
+          </linearGradient>
+        </defs>
+
         {targetY !== null && (
           <>
             <line
@@ -54,48 +81,54 @@ export function WeightChart({ logs, targetWeightKg }: WeightChartProps) {
               y1={targetY}
               x2={w - padX}
               y2={targetY}
-              stroke="#059669"
+              stroke="#10B981"
               strokeDasharray="4 4"
-              strokeOpacity="0.6"
-              strokeWidth="1.5"
+              strokeOpacity="0.55"
+              strokeWidth="1.25"
             />
             <text
               x={w - padX}
-              y={Math.max(10, targetY - 4)}
+              y={Math.max(11, targetY - 5)}
               textAnchor="end"
-              className="fill-[#059669] text-[9px] font-semibold tabular-nums"
+              fontSize="10"
+              fontWeight="600"
+              fill="#10B981"
+              className="tabular-nums"
             >
-              Mục tiêu {targetWeightKg}kg
+              Mục tiêu {targetWeightKg?.toFixed(1)}kg
             </text>
           </>
         )}
 
+        {areaPath && <path d={areaPath} fill="url(#weightAreaGrad)" />}
+
         {points.length > 1 && (
-          <polyline
+          <path
+            d={linePath}
             fill="none"
-            stroke="#0284C7"
-            strokeWidth="2.2"
+            stroke="#10B981"
+            strokeWidth="2.4"
             strokeLinecap="round"
             strokeLinejoin="round"
-            points={polylinePoints}
           />
         )}
 
-        {points.map((p, idx) => (
-          <circle
-            key={`${p.date}-${idx}`}
-            cx={p.x}
-            cy={p.y}
-            r={idx === points.length - 1 ? 4 : 2.5}
-            className="fill-[#0284C7] stroke-white dark:stroke-[#1E293B]"
-            strokeWidth="1.5"
-          />
-        ))}
+        {points.map((pt, idx) => {
+          const isLast = idx === points.length - 1;
+          return (
+            <g key={`${pt.date}-${idx}`}>
+              <circle
+                cx={pt.x}
+                cy={pt.y}
+                r={isLast ? 4.5 : 2.5}
+                fill={isLast ? '#10B981' : '#34D399'}
+                stroke={isLast ? '#FFFFFF' : 'none'}
+                strokeWidth={isLast ? 2 : 0}
+              />
+            </g>
+          );
+        })}
       </svg>
-      <div className="flex items-center justify-between text-[10px] text-[#9CA3AF] dark:text-[#64748B] tabular-nums px-1">
-        <span>{chronological[0].recorded_at.slice(5).split('-').reverse().join('/')}</span>
-        <span>{chronological[chronological.length - 1].recorded_at.slice(5).split('-').reverse().join('/')}</span>
-      </div>
     </div>
   );
 }

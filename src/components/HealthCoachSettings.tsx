@@ -33,13 +33,14 @@ import { signedFetch } from '@/lib/requestSigner';
 const CoachCharacter3DPreview = dynamic(() => import('./CoachCharacter3D'), {
   ssr: false,
   loading: () => (
-    <div className="flex h-[248px] items-center justify-center rounded-[22px] border border-white/10 bg-zinc-900/50 text-xs text-zinc-400">
+    <div className="flex h-[256px] items-center justify-center rounded-3xl border border-white/[0.08] bg-[#141416] text-xs text-zinc-400">
       Đang tải sân khấu 3D...
     </div>
   ),
 });
 
 interface HealthCoachSettingsProps {
+  section: 'phrases' | 'admin';
   userRole: string;
   appearance?: CoachAppearance | null;
   phrases?: CoachPhrases | null;
@@ -68,6 +69,7 @@ const ACCESSORIES: Array<{ key: CoachAppearance['accessory']; label: string }> =
 ];
 
 export function HealthCoachSettings({
+  section,
   userRole,
   appearance,
   phrases,
@@ -97,7 +99,7 @@ export function HealthCoachSettings({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Admin Global 3D Sync state
+  // Admin Global 3D Sync state (Direct-to-Supabase <= 30MB)
   const [adminScale, setAdminScale] = useState<number>(safeGlobal.model_scale ?? 1.0);
   const [adminYOffset, setAdminYOffset] = useState<number>(safeGlobal.model_y_offset ?? 0.0);
   const [pendingGlbFile, setPendingGlbFile] = useState<File | null>(null);
@@ -132,14 +134,14 @@ export function HealthCoachSettings({
   }, [pendingGlbPreviewUrl]);
 
   const cardClass = darkMode
-    ? 'rounded-2xl border border-white/[0.07] bg-[#111114] p-4'
-    : 'rounded-2xl border border-zinc-200 bg-white p-4';
+    ? 'rounded-3xl border border-white/[0.08] bg-[#141416] p-5'
+    : 'rounded-3xl border border-black/[0.05] bg-white p-5 shadow-[0_2px_12px_rgba(0,0,0,0.04)]';
 
   const inputClass = darkMode
-    ? 'w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none'
-    : 'w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none';
+    ? 'w-full rounded-2xl border border-white/10 bg-black/50 px-3.5 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none'
+    : 'w-full rounded-2xl border border-black/10 bg-[#F5F5F7] px-3.5 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none';
 
-  // --- Admin Global .GLB Handlers ---
+  // --- Admin Global .GLB Handlers (Direct-to-Supabase Signed Upload <= 30MB) ---
   const handleSelectGlobalGlb = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -151,8 +153,8 @@ export function HealthCoachSettings({
       setAdminErr('Vui lòng chọn tệp mô hình 3D định dạng .glb.');
       return;
     }
-    if (file.size > 25 * 1024 * 1024) {
-      setAdminErr('Dung lượng tệp .glb vượt quá giới hạn 25MB.');
+    if (file.size > 30 * 1024 * 1024) {
+      setAdminErr('Dung lượng tệp .glb vượt quá giới hạn 30MB.');
       return;
     }
 
@@ -170,12 +172,11 @@ export function HealthCoachSettings({
       let uploadedStoragePath: string | null = null;
 
       if (pendingGlbFile) {
-        // Step 1: Request signed upload URL (bypasses Vercel 4.5MB limit for files up to 25MB)
-        const initRes = await signedFetch('/api/health/global-coach', {
+        // 1. Get Supabase Signed Upload URL directly from /api/health/glb-upload-url (bypasses Vercel 4.5MB body limit)
+        const initRes = await signedFetch('/api/health/glb-upload-url', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            action: 'create_upload_url',
             fileName: pendingGlbFile.name,
             fileSize: pendingGlbFile.size,
           }),
@@ -183,25 +184,29 @@ export function HealthCoachSettings({
         const initJson = (await initRes.json()) as {
           signedUrl?: string;
           storagePath?: string;
+          publicUrl?: string;
           error?: string;
         };
         if (!initRes.ok || !initJson.signedUrl || !initJson.storagePath) {
           throw new Error(initJson.error || 'Không tạo được đường dẫn tải tệp .glb.');
         }
 
-        // Step 2: PUT binary directly to Supabase Storage public bucket
+        // 2. Direct PUT binary to Supabase Storage (up to 30MB)
         const putRes = await fetch(initJson.signedUrl, {
           method: 'PUT',
           headers: { 'Content-Type': 'model/gltf-binary' },
           body: pendingGlbFile,
         });
         if (!putRes.ok) {
-          throw new Error(`Tải tệp .glb lên kho lưu trữ thất bại (${putRes.status}).`);
+          const errText = await putRes.text().catch(() => '');
+          throw new Error(
+            `Tải tệp .glb lên kho lưu trữ thất bại (${putRes.status})${errText ? `: ${errText.slice(0, 120)}` : ''}`,
+          );
         }
         uploadedStoragePath = initJson.storagePath;
       }
 
-      // Step 3: Publish global_3d_coach config with cache-busting ?v=timestamp
+      // 3. Persist publicUrl + scale + y-offset in app_config
       const pubRes = await signedFetch('/api/health/global-coach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -222,7 +227,7 @@ export function HealthCoachSettings({
         URL.revokeObjectURL(pendingGlbPreviewUrl);
         setPendingGlbPreviewUrl(null);
       }
-      setAdminMsg('Đã đồng bộ Model 3D toàn web! Mọi thành viên sẽ thấy ngay.');
+      setAdminMsg('Đã đồng bộ Model 3D toàn web thành công!');
       await onSaved();
     } catch (err) {
       setAdminErr(err instanceof Error ? err.message : 'Lỗi đồng bộ Model 3D.');
@@ -246,10 +251,10 @@ export function HealthCoachSettings({
       }
       setAdminScale(1.0);
       setAdminYOffset(0.0);
-      setAdminMsg('Đã gỡ Model 3D toàn web, trở về Trainer 3D mặc định.');
+      setAdminMsg('Đã đặt lại Trainer 3D mặc định cho toàn web.');
       await onSaved();
     } catch (err) {
-      setAdminErr(err instanceof Error ? err.message : 'Lỗi khi gỡ model.');
+      setAdminErr(err instanceof Error ? err.message : 'Lỗi khi đặt lại model.');
     } finally {
       setSyncingGlobal(false);
     }
@@ -368,7 +373,6 @@ export function HealthCoachSettings({
       };
       setDraftPhrases(nextPhrases);
 
-      // Immediately persist audioPath into private profile
       await signedFetch('/api/health/profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -437,7 +441,7 @@ export function HealthCoachSettings({
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(json.error || 'Không thể lưu tùy chỉnh Coach.');
-      setStatusMsg('Đã lưu giọng nói & lời thoại cá nhân của bạn!');
+      setStatusMsg('Đã lưu giọng nói & lời thoại cá nhân!');
       await onSaved();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Lỗi lưu cài đặt Coach.');
@@ -446,38 +450,42 @@ export function HealthCoachSettings({
     }
   };
 
-  const previewGlobalConfig: GlobalCoachConfig = {
-    glb_url: pendingGlbPreviewUrl || safeGlobal.glb_url,
-    version_timestamp: safeGlobal.version_timestamp,
-    model_scale: adminScale,
-    model_y_offset: adminYOffset,
-  };
+  // --- TAB: QUẢN TRỊ 3D (ADMIN ONLY) ---
+  if (section === 'admin') {
+    if (!isAdmin) {
+      return (
+        <div className={cardClass}>
+          <p className="text-sm text-zinc-400">
+            Mục này chỉ dành cho Quản trị viên để đồng bộ mô hình 3D chung.
+          </p>
+        </div>
+      );
+    }
 
-  return (
-    <div className="space-y-4">
-      {/* ADMIN-ONLY GLOBAL 3D MODEL SYNC PANEL */}
-      {isAdmin && (
-        <div
-          className={`rounded-2xl border p-4 ${
-            darkMode
-              ? 'border-emerald-500/30 bg-emerald-950/20'
-              : 'border-emerald-200 bg-emerald-50/70'
-          }`}
-        >
+    const previewGlobalConfig: GlobalCoachConfig = {
+      glb_url: pendingGlbPreviewUrl || safeGlobal.glb_url,
+      version_timestamp: safeGlobal.version_timestamp,
+      model_scale: adminScale,
+      model_y_offset: adminYOffset,
+    };
+
+    return (
+      <div className="space-y-4">
+        <div className={cardClass}>
           <div className="flex items-start justify-between gap-3">
             <div>
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-500">
-                <Globe className="h-3.5 w-3.5" />
-                Quản trị: Đồng bộ Model 3D toàn web
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-500">
+                <Globe className="h-4 w-4" />
+                Đồng bộ Model 3D toàn web
               </div>
-              <p className={`mt-1 text-xs ${darkMode ? 'text-zinc-400' : 'text-zinc-600'}`}>
-                Tải tệp <code className="font-mono">.glb</code> (≤ 25MB), chỉnh tỷ lệ & độ cao trực tiếp rồi đồng bộ cho mọi tài khoản. Không truy cập dữ liệu sức khỏe cá nhân.
+              <p className={`mt-1 text-xs leading-relaxed ${darkMode ? 'text-zinc-400' : 'text-zinc-600'}`}>
+                Tải trực tiếp tệp <code className="font-mono">.glb</code> (≤ 30MB, hỗ trợ Draco) lên kho lưu trữ và căn chỉnh khung hình. Hoàn toàn tách biệt với dữ liệu sức khỏe cá nhân.
               </p>
             </div>
             <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-500" />
           </div>
 
-          <div className="mt-3">
+          <div className="mt-4">
             <CoachCharacter3DPreview
               mood={activeMood}
               appearance={draftAppearance}
@@ -489,10 +497,11 @@ export function HealthCoachSettings({
               overrideYOffset={adminYOffset}
               compact
               darkMode={darkMode}
+              onResetDefaultModel={handleResetGlobalGlb}
             />
           </div>
 
-          <div className="mt-3 space-y-3">
+          <div className="mt-4 space-y-4">
             <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={globalGlbInputRef}
@@ -504,14 +513,16 @@ export function HealthCoachSettings({
               <button
                 type="button"
                 onClick={() => globalGlbInputRef.current?.click()}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                className={`inline-flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-semibold transition active:scale-95 ${
                   darkMode
-                    ? 'border-white/15 bg-white/10 text-zinc-100 hover:bg-white/15'
-                    : 'border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-100'
+                    ? 'border-white/15 bg-white/[0.06] text-zinc-100 hover:bg-white/[0.12]'
+                    : 'border-black/10 bg-[#F5F5F7] text-zinc-800 hover:bg-zinc-200/80'
                 }`}
               >
                 <Upload className="h-3.5 w-3.5" />
-                {pendingGlbFile ? pendingGlbFile.name : 'Chọn file .glb (≤ 25MB)'}
+                {pendingGlbFile
+                  ? `${pendingGlbFile.name} (${(pendingGlbFile.size / (1024 * 1024)).toFixed(1)} MB)`
+                  : 'Chọn file .glb (≤ 30MB)'}
               </button>
 
               {safeGlobal.glb_url && (
@@ -519,7 +530,7 @@ export function HealthCoachSettings({
                   type="button"
                   onClick={handleResetGlobalGlb}
                   disabled={syncingGlobal}
-                  className="inline-flex items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-500 hover:bg-rose-500/20 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-2xl border border-rose-500/25 bg-rose-500/10 px-3.5 py-2.5 text-xs font-semibold text-rose-500 transition hover:bg-rose-500/20 disabled:opacity-50"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   Đặt lại mặc định
@@ -527,11 +538,13 @@ export function HealthCoachSettings({
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <div className="mb-1 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <span>Scale (Tỷ lệ)</span>
-                  <span className="tabular-nums text-emerald-500">{adminScale.toFixed(2)}x</span>
+                <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-zinc-400">
+                  <span>Tỷ lệ (Scale)</span>
+                  <span className="tabular-nums font-semibold text-emerald-500">
+                    {adminScale.toFixed(2)}x
+                  </span>
                 </div>
                 <input
                   type="range"
@@ -545,9 +558,9 @@ export function HealthCoachSettings({
               </div>
 
               <div>
-                <div className="mb-1 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  <span>Vertical Offset (Y)</span>
-                  <span className="tabular-nums text-emerald-500">
+                <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-zinc-400">
+                  <span>Độ cao (Offset Y)</span>
+                  <span className="tabular-nums font-semibold text-emerald-500">
                     {adminYOffset >= 0 ? `+${adminYOffset.toFixed(2)}` : adminYOffset.toFixed(2)}
                   </span>
                 </div>
@@ -567,58 +580,61 @@ export function HealthCoachSettings({
               type="button"
               onClick={handlePublishGlobalGlb}
               disabled={syncingGlobal || (!pendingGlbFile && !safeGlobal.glb_url)}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-600 disabled:opacity-50"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-600 active:scale-[0.99] disabled:opacity-50"
             >
               {syncingGlobal ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Globe className="h-4 w-4" />
               )}
-              {syncingGlobal ? 'Đang tải & đồng bộ toàn web...' : 'Đồng bộ toàn web'}
+              {syncingGlobal ? 'Đang tải trực tiếp & đồng bộ...' : 'Đồng bộ toàn web'}
             </button>
 
             {adminMsg && <p className="text-xs font-medium text-emerald-500">{adminMsg}</p>}
             {adminErr && <p className="text-xs font-medium text-rose-500">{adminErr}</p>}
           </div>
         </div>
-      )}
+      </div>
+    );
+  }
 
+  // --- TAB: LỜI THOẠI 3D (PERSONAL VOICE + PHRASES + APPEARANCE) ---
+  return (
+    <div className="space-y-4">
       {/* VIETNAMESE NEURAL VOICE SELECTOR */}
       <div className={cardClass}>
-        <div className="mb-2.5 flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            Giọng đọc tiếng Việt AI (Neural TTS)
-          </span>
+        <div className="mb-3 flex items-center justify-between">
+          <span className="text-xs font-semibold text-zinc-400">Giọng đọc tiếng Việt AI</span>
           <Volume2 className="h-4 w-4 text-emerald-500" />
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
             onClick={() => setDraftVoiceGender('female')}
-            className={`rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition ${
+            className={`rounded-2xl border px-3.5 py-3 text-left text-xs font-semibold transition ${
               draftVoiceGender === 'female'
-                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                ? 'border-emerald-500 bg-emerald-500/12 text-emerald-500'
                 : darkMode
-                  ? 'border-white/10 bg-zinc-900 text-zinc-300'
-                  : 'border-zinc-200 bg-zinc-50 text-zinc-700'
+                  ? 'border-white/10 bg-black/40 text-zinc-300'
+                  : 'border-black/10 bg-[#F5F5F7] text-zinc-700'
             }`}
           >
             <div>Nữ • Hoài My</div>
-            <div className="mt-0.5 text-[10px] font-normal opacity-75">vi-VN-HoaiMyNeural (+5%)</div>
+            <div className="mt-0.5 text-[11px] font-normal opacity-70">Tự nhiên (+5%)</div>
           </button>
           <button
             type="button"
             onClick={() => setDraftVoiceGender('male')}
-            className={`rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition ${
+            className={`rounded-2xl border px-3.5 py-3 text-left text-xs font-semibold transition ${
               draftVoiceGender === 'male'
-                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                ? 'border-emerald-500 bg-emerald-500/12 text-emerald-500'
                 : darkMode
-                  ? 'border-white/10 bg-zinc-900 text-zinc-300'
-                  : 'border-zinc-200 bg-zinc-50 text-zinc-700'
+                  ? 'border-white/10 bg-black/40 text-zinc-300'
+                  : 'border-black/10 bg-[#F5F5F7] text-zinc-700'
             }`}
           >
             <div>Nam • Nam Minh</div>
-            <div className="mt-0.5 text-[10px] font-normal opacity-75">vi-VN-NamMinhNeural</div>
+            <div className="mt-0.5 text-[11px] font-normal opacity-70">Trầm ấm</div>
           </button>
         </div>
       </div>
@@ -626,11 +642,11 @@ export function HealthCoachSettings({
       {/* PRIVATE PHRASE DICTIONARY + CUSTOM .MP3/.M4A PER PHRASE */}
       <div className={cardClass}>
         <div className="mb-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            Lời thoại & Ghi âm riêng tư (.mp3 / .m4a ≤ 3MB)
+          <div className="text-xs font-semibold text-zinc-400">
+            Lời thoại &amp; Ghi âm riêng tư (.mp3 / .m4a ≤ 3MB)
           </div>
           <p className="mt-0.5 text-[11px] text-zinc-500">
-            Chỉ lưu riêng cho tài khoản của bạn. Nếu gắn file ghi âm, Coach sẽ phát giọng thật của bạn và nhép môi theo âm lượng thực tế.
+            Riêng tư cho tài khoản của bạn. Có thể gắn file ghi âm thật cho từng câu thoại.
           </p>
         </div>
 
@@ -640,12 +656,12 @@ export function HealthCoachSettings({
               key={tab.key}
               type="button"
               onClick={() => setActiveMood(tab.key)}
-              className={`rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
+              className={`rounded-xl px-2 py-2 text-[11px] font-semibold transition ${
                 activeMood === tab.key
                   ? 'bg-emerald-500 text-white'
                   : darkMode
-                    ? 'bg-zinc-900 text-zinc-400 hover:text-zinc-200'
-                    : 'bg-zinc-100 text-zinc-600 hover:text-zinc-900'
+                    ? 'bg-white/[0.05] text-zinc-400 hover:text-zinc-200'
+                    : 'bg-[#F5F5F7] text-zinc-600 hover:text-zinc-900'
               }`}
             >
               {tab.label}
@@ -660,8 +676,8 @@ export function HealthCoachSettings({
             return (
               <div
                 key={entry.id}
-                className={`rounded-xl border p-2.5 ${
-                  darkMode ? 'border-white/[0.08] bg-zinc-900/70' : 'border-zinc-200 bg-zinc-50'
+                className={`rounded-2xl border p-3 ${
+                  darkMode ? 'border-white/[0.08] bg-black/40' : 'border-black/[0.06] bg-[#F5F5F7]'
                 }`}
               >
                 <input
@@ -671,17 +687,17 @@ export function HealthCoachSettings({
                   maxLength={220}
                   className={inputClass}
                 />
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => void handlePreviewVoice(entry)}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold transition ${
                         isPlayingThis
                           ? 'bg-emerald-500 text-white'
                           : darkMode
                             ? 'bg-white/10 text-zinc-200 hover:bg-white/15'
-                            : 'bg-zinc-200 text-zinc-800 hover:bg-zinc-300'
+                            : 'bg-white text-zinc-800 shadow-sm hover:bg-zinc-100'
                       }`}
                     >
                       {isPlayingThis ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
@@ -689,12 +705,12 @@ export function HealthCoachSettings({
                     </button>
 
                     <label
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
                         entry.audioPath
-                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500'
                           : darkMode
-                            ? 'border-white/10 bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
-                            : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100'
+                            ? 'border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]'
+                            : 'border-black/10 bg-white text-zinc-700 hover:bg-zinc-50'
                       }`}
                     >
                       {isUploadingThis ? (
@@ -716,9 +732,9 @@ export function HealthCoachSettings({
                       <button
                         type="button"
                         onClick={() => void handleRemovePhraseAudio(activeMood, entry)}
-                        className="text-[11px] font-medium text-rose-400 hover:underline"
+                        className="text-[11px] font-medium text-rose-500 hover:underline"
                       >
-                        Gỡ âm thanh
+                        Gỡ file
                       </button>
                     )}
                   </div>
@@ -727,7 +743,7 @@ export function HealthCoachSettings({
                     type="button"
                     onClick={() => void handleDeletePhrase(activeMood, entry)}
                     aria-label="Xóa câu thoại"
-                    className="rounded-lg p-1.5 text-zinc-500 hover:bg-rose-500/10 hover:text-rose-500"
+                    className="rounded-full p-1.5 text-zinc-500 hover:bg-rose-500/10 hover:text-rose-500"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -754,7 +770,9 @@ export function HealthCoachSettings({
           <button
             type="button"
             onClick={handleAddPhrase}
-            className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-zinc-800 px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-700"
+            className={`inline-flex shrink-0 items-center gap-1 rounded-2xl px-4 py-2 text-xs font-semibold transition ${
+              darkMode ? 'bg-white text-black hover:bg-zinc-200' : 'bg-zinc-900 text-white hover:bg-zinc-800'
+            }`}
           >
             <Plus className="h-3.5 w-3.5" />
             Thêm
@@ -762,14 +780,14 @@ export function HealthCoachSettings({
         </div>
       </div>
 
-      {/* DEFAULT 3D TRAINER APPEARANCE (used when no global/custom .glb is active) */}
+      {/* DEFAULT 3D TRAINER APPEARANCE */}
       {!safeGlobal.glb_url && (
         <div className={cardClass}>
-          <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+          <div className="mb-3 text-xs font-semibold text-zinc-400">
             Ngoại hình Coach 3D mặc định
           </div>
 
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             <div>
               <div className="mb-1.5 text-[11px] text-zinc-400">Màu áo tập</div>
               <div className="flex gap-2">
@@ -779,7 +797,7 @@ export function HealthCoachSettings({
                     type="button"
                     onClick={() => setDraftAppearance((p) => ({ ...p, outfitColor: c }))}
                     className={`h-7 w-7 rounded-full border-2 transition ${
-                      draftAppearance.outfitColor === c ? 'scale-110 border-white' : 'border-transparent'
+                      draftAppearance.outfitColor === c ? 'scale-110 border-emerald-400' : 'border-transparent'
                     }`}
                     style={{ backgroundColor: c }}
                   />
@@ -831,12 +849,12 @@ export function HealthCoachSettings({
                     key={acc.key}
                     type="button"
                     onClick={() => setDraftAppearance((p) => ({ ...p, accessory: acc.key }))}
-                    className={`rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
+                    className={`rounded-xl px-2 py-2 text-[11px] font-semibold transition ${
                       draftAppearance.accessory === acc.key
                         ? 'bg-emerald-500 text-white'
                         : darkMode
-                          ? 'bg-zinc-900 text-zinc-400'
-                          : 'bg-zinc-100 text-zinc-600'
+                          ? 'bg-white/[0.05] text-zinc-400'
+                          : 'bg-[#F5F5F7] text-zinc-600'
                     }`}
                   >
                     {acc.label}
@@ -848,15 +866,14 @@ export function HealthCoachSettings({
         </div>
       )}
 
-      {/* SAVE PERSONAL SETTINGS BUTTON */}
       <button
         type="button"
         onClick={handleSavePersonalCoach}
         disabled={savingPersonal}
-        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-600 disabled:opacity-50"
+        className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-emerald-600 disabled:opacity-50"
       >
         {savingPersonal ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-        {savingPersonal ? 'Đang lưu...' : 'Lưu cài đặt Coach cá nhân'}
+        {savingPersonal ? 'Đang lưu...' : 'Lưu cài đặt giọng nói & lời thoại'}
       </button>
 
       {statusMsg && <p className="text-center text-xs font-medium text-emerald-500">{statusMsg}</p>}

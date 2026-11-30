@@ -510,11 +510,11 @@ export function HouseholdApp({
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
-      className="min-h-screen w-full bg-[#F8F9FA] dark:bg-[#0F172A] text-[#111827] dark:text-[#F8FAFC]"
+      className="min-h-screen w-full bg-[#F5F5F7] dark:bg-[#000000] text-[#1D1D1F] dark:text-white"
     >
       <div className="max-w-7xl mx-auto md:flex min-h-screen">
         {/* Desktop & iPad Left Sidebar (220px fixed width, visible >= 768px) */}
-        <aside className="hidden md:flex md:flex-col md:w-[220px] shrink-0 sticky top-0 h-screen border-r border-[#E5E7EB] dark:border-[#334155] bg-white dark:bg-[#1E293B] px-3 py-4 justify-between">
+        <aside className="hidden md:flex md:flex-col md:w-[228px] shrink-0 sticky top-0 h-screen border-r border-black/[0.06] dark:border-white/[0.08] bg-white dark:bg-[#141416] px-3.5 py-5 justify-between">
           <div className="space-y-5">
             {/* Brand Logo */}
             <div className="flex items-center gap-2.5 px-1.5">
@@ -525,7 +525,7 @@ export function HouseholdApp({
             </div>
 
             {/* Profile Badge (Custom Avatar + Short Name) */}
-            <div className="rounded-xl bg-[#F8F9FA] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] p-2.5 flex items-center gap-2.5">
+            <div className="rounded-2xl bg-[#F5F5F7] dark:bg-white/[0.05] border border-black/[0.04] dark:border-white/[0.08] p-2.5 flex items-center gap-2.5">
               <MemberAvatar
                 name={data.me.display_name}
                 avatarUrl={data.me.avatar_url}
@@ -672,7 +672,7 @@ export function HouseholdApp({
         {/* Main Content Area (Mobile Full-Width / Tablet & Desktop Remaining Space) */}
         <div className="flex-1 min-w-0 flex flex-col">
           {/* Mobile Compact Sticky Header (< 768px) — Solid opaque + Safe Area Inset + 44x44px tap targets */}
-          <header className="md:hidden sticky top-0 z-50 bg-white dark:bg-[#0B1215] border-b border-[#E5E7EB] dark:border-[#334155] px-4 pt-[calc(env(safe-area-inset-top,16px)+12px)] pb-3 flex items-center justify-between gap-2 shadow-sm">
+          <header className="md:hidden sticky top-0 z-50 bg-white/90 dark:bg-black/85 backdrop-blur-2xl border-b border-black/[0.05] dark:border-white/[0.08] px-4 pt-[calc(env(safe-area-inset-top,16px)+12px)] pb-3 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => {
@@ -761,23 +761,27 @@ export function HouseholdApp({
           </header>
 
           {/* Desktop & iPad Top Title Strip (>= 768px) */}
-          <header className="hidden md:flex items-center justify-between px-6 py-3.5 border-b border-[#E5E7EB] dark:border-[#334155] bg-white dark:bg-[#0B1215] sticky top-0 z-40">
-            <h1 className="text-lg font-bold tracking-tight">{pageTitle}</h1>
-            <div className="flex items-center gap-2">
+          <header className="hidden md:flex items-center justify-between px-6 py-3.5 border-b border-black/[0.05] dark:border-white/[0.08] bg-[#F5F5F7]/85 dark:bg-black/80 backdrop-blur-2xl sticky top-0 z-40">
+            <h1 className="text-lg font-semibold tracking-tight">{pageTitle}</h1>
+            <div className="flex items-center gap-3">
               {isValidating && (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#059669]" />
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-500" />
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  haptic(10);
-                  router.push('/health');
-                }}
-                className="h-9 px-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-[#F0F9FF] dark:bg-[#0C4A6E]/40 text-xs font-semibold text-[#0284C7] dark:text-[#38BDF8] inline-flex items-center gap-1.5 hover:border-[#0284C7] transition"
-              >
-                <Scale className="w-3.5 h-3.5" />
-                Cân nặng
-              </button>
+              <div className="inline-flex items-center rounded-full p-1 text-xs font-semibold bg-black/[0.06] dark:bg-[#141416] dark:border dark:border-white/[0.08]">
+                <span className="rounded-full px-3 py-1 bg-white dark:bg-white text-zinc-900 dark:text-black shadow-sm">
+                  Việc nhà
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptic(10);
+                    router.push('/health');
+                  }}
+                  className="rounded-full px-3 py-1 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition"
+                >
+                  Sức khỏe
+                </button>
+              </div>
             </div>
           </header>
 
@@ -935,7 +939,7 @@ export function HouseholdApp({
       {/* Mobile Fixed Bottom Tab Navigation (< 768px) — Icon + 1-word label + iOS safe-area */}
       <nav
         aria-label="Điều hướng di động"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white dark:bg-[#0B1215] border-t border-[#E5E7EB] dark:border-[#334155] px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/90 dark:bg-black/85 backdrop-blur-2xl border-t border-black/[0.05] dark:border-white/[0.08] px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
       >
         <div className="flex items-center justify-around gap-0.5">
           <button

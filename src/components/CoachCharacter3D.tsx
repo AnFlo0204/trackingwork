@@ -12,7 +12,7 @@ import React, {
 import { Canvas, useFrame } from '@react-three/fiber';
 import { ContactShadows, Environment, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { Volume2, VolumeX, Loader2 } from 'lucide-react';
+import { Loader2, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { coachVoiceEngine } from '@/lib/coachVoicePlayer';
 import {
   DEFAULT_COACH_APPEARANCE,
@@ -25,6 +25,8 @@ import {
   type GlobalCoachConfig,
 } from '@/lib/healthTypes';
 
+const DRACO_DECODER_PATH = 'https://www.gstatic.com/draco/versioned/decoders/1.5.7/';
+
 export interface CoachCharacter3DProps {
   mood: CoachMood;
   appearance?: CoachAppearance | null;
@@ -36,27 +38,28 @@ export interface CoachCharacter3DProps {
   overrideYOffset?: number | null;
   compact?: boolean;
   darkMode?: boolean;
+  onResetDefaultModel?: () => Promise<void> | void;
 }
 
-const MOOD_META: Record<CoachMood, { label: string; badgeClass: string; rimColor: string }> = {
+const MOOD_META: Record<CoachMood, { label: string; dotColor: string; rimColor: string }> = {
   over_calories: {
-    label: 'Cảnh báo lố calo',
-    badgeClass: 'bg-rose-500/15 text-rose-500 border-rose-500/30',
+    label: 'Vượt ngưỡng calo',
+    dotColor: '#F43F5E',
     rimColor: '#F43F5E',
   },
   weight_up: {
     label: 'Cân nặng nhích lên',
-    badgeClass: 'bg-amber-500/15 text-amber-500 border-amber-500/30',
+    dotColor: '#F59E0B',
     rimColor: '#F59E0B',
   },
   lazy_log: {
     label: 'Chưa ghi món',
-    badgeClass: 'bg-amber-500/15 text-amber-500 border-amber-500/30',
+    dotColor: '#F59E0B',
     rimColor: '#F59E0B',
   },
   on_track: {
-    label: 'Đang đúng mục tiêu',
-    badgeClass: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30',
+    label: 'Đúng mục tiêu',
+    dotColor: '#10B981',
     rimColor: '#10B981',
   },
 };
@@ -83,25 +86,29 @@ function CustomGlbModel({
   modelYOffset,
   pointerRef,
 }: CustomGlbProps) {
-  const gltf = useGLTF(url);
+  // Pass official Google Draco decoder path so Draco-compressed .glb files load cleanly
+  const gltf = useGLTF(url, DRACO_DECODER_PATH);
   const rootRef = useRef<THREE.Group>(null);
   const smoothAmpRef = useRef(0);
   const blinkRef = useRef({ nextBlink: 2.2, progress: 0 });
 
   const rig = useMemo(() => {
     const cloned = gltf.scene.clone(true);
+    cloned.updateMatrixWorld(true);
+
+    // Compute Box3, auto-scale to uniform 1.8 unit height, and center inside camera view
     const box = new THREE.Box3().setFromObject(cloned);
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
     box.getSize(size);
     box.getCenter(center);
 
-    const maxDim = Math.max(size.y, size.x, size.z, 0.01);
-    const normScale = 1.95 / maxDim;
+    const refHeight = size.y > 0.001 ? size.y : Math.max(size.x, size.z, 0.01);
+    const normScale = 1.8 / refHeight;
     cloned.scale.setScalar(normScale);
     cloned.position.set(
       -center.x * normScale,
-      -box.min.y * normScale - 0.95,
+      -center.y * normScale,
       -center.z * normScale,
     );
 
@@ -190,7 +197,6 @@ function CustomGlbModel({
     smoothAmpRef.current = THREE.MathUtils.lerp(smoothAmpRef.current, rawAmp, smoothFactor);
     const amp = smoothAmpRef.current;
 
-    // Blink envelope
     if (t > blinkRef.current.nextBlink) {
       blinkRef.current.progress += delta * 14;
       if (blinkRef.current.progress >= Math.PI) {
@@ -200,7 +206,6 @@ function CustomGlbModel({
     }
     const blinkVal = Math.sin(blinkRef.current.progress);
 
-    // 1. Drive ARKit / Oculus Viseme / jawOpen morph targets if available
     for (let i = 0; i < rig.morphBindings.length; i++) {
       const b = rig.morphBindings[i];
       const influences = b.mesh.morphTargetInfluences;
@@ -213,7 +218,6 @@ function CustomGlbModel({
       }
     }
 
-    // 2. Drive jaw bone rotation if found (especially when morph targets are absent)
     if (rig.jawBone) {
       const jawFactor = rig.hasMouthMorphs ? 0.14 : 0.38;
       rig.jawBone.rotation.x = THREE.MathUtils.lerp(
@@ -223,7 +227,6 @@ function CustomGlbModel({
       );
     }
 
-    // 3. Expressive head-talk + cursor look-at
     if (rig.headBone) {
       const talkNod = amp > 0.03 ? Math.sin(t * 16) * amp * 0.12 : 0;
       const targetHeadY = rig.headBaseRotY + pointerRef.current.x * 0.28;
@@ -232,11 +235,13 @@ function CustomGlbModel({
       rig.headBone.rotation.x = THREE.MathUtils.lerp(rig.headBone.rotation.x, targetHeadX, delta * 10);
     }
 
-    // 4. Whole-model pose, breathing, & energetic speech bounce (guarantees liveliness even on static GLBs)
     if (rootRef.current) {
       const baseBounce =
-        mood === 'on_track' ? Math.sin(t * 2.8) * 0.045 : Math.sin(t * 1.9) * 0.025;
-      const talkBounce = !rig.hasMouthMorphs && amp > 0.02 ? Math.abs(Math.sin(t * 15)) * amp * 0.075 : amp * 0.025;
+        mood === 'on_track' ? Math.sin(t * 2.8) * 0.04 : Math.sin(t * 1.9) * 0.022;
+      const talkBounce =
+        !rig.hasMouthMorphs && amp > 0.02
+          ? Math.abs(Math.sin(t * 15)) * amp * 0.075
+          : amp * 0.025;
       const talkTiltX = !rig.hasMouthMorphs && amp > 0.02 ? Math.sin(t * 13) * amp * 0.09 : 0;
       const talkTiltZ = !rig.hasMouthMorphs && amp > 0.02 ? Math.cos(t * 11) * amp * 0.05 : 0;
 
@@ -257,7 +262,6 @@ function CustomGlbModel({
         delta * 10,
       );
 
-      // Subtle squash-and-stretch volume pulse when speaking on non-morph GLBs
       const pulse = !rig.hasMouthMorphs ? 1 + amp * 0.035 : 1;
       rootRef.current.scale.set(
         modelScale * (1 - (pulse - 1) * 0.35),
@@ -339,9 +343,9 @@ function SculptedTrainerMesh({ mood, appearance, pointerRef }: SculptedTrainerPr
     if (rootRef.current) {
       const idleY =
         mood === 'on_track'
-          ? Math.abs(Math.sin(t * 2.6)) * 0.06
-          : Math.sin(t * 2.0) * 0.03;
-      rootRef.current.position.y = -0.35 + idleY + amp * 0.025;
+          ? Math.abs(Math.sin(t * 2.6)) * 0.055
+          : Math.sin(t * 2.0) * 0.028;
+      rootRef.current.position.y = -0.5 + idleY + amp * 0.025;
       rootRef.current.rotation.y = THREE.MathUtils.lerp(
         rootRef.current.rotation.y,
         pointerRef.current.x * 0.22,
@@ -441,7 +445,6 @@ function SculptedTrainerMesh({ mood, appearance, pointerRef }: SculptedTrainerPr
       rightBrowRef.current.position.y = browY;
     }
 
-    // Real-time Web Audio RMS lip-sync
     if (mouthRef.current) {
       if (amp > 0.02) {
         const openY = 0.3 + amp * 1.45;
@@ -491,7 +494,7 @@ function SculptedTrainerMesh({ mood, appearance, pointerRef }: SculptedTrainerPr
   });
 
   return (
-    <group ref={rootRef} position={[0, -0.35, 0]}>
+    <group ref={rootRef} position={[0, -0.5, 0]}>
       <mesh position={[0, 0.35, 0]} castShadow receiveShadow material={outfitMat}>
         <capsuleGeometry args={[0.31, 0.48, 12, 24]} />
       </mesh>
@@ -639,24 +642,61 @@ function SculptedTrainerMesh({ mood, appearance, pointerRef }: SculptedTrainerPr
   );
 }
 
+interface ErrorBoundaryProps {
+  resetKey: string;
+  darkMode: boolean;
+  onResetDefault: () => void;
+  children: React.ReactNode;
+}
+
 class CanvasErrorBoundary extends Component<
-  { children: React.ReactNode; fallback: React.ReactNode },
-  { hasError: boolean }
+  ErrorBoundaryProps,
+  { hasError: boolean; errorMessage: string }
 > {
-  constructor(props: { children: React.ReactNode; fallback: React.ReactNode }) {
+  constructor(props: ErrorBoundaryProps) {
     super(props);
-    this.state = { hasError: false };
+    this.state = { hasError: false, errorMessage: '' };
   }
-  static getDerivedStateFromError() {
-    return { hasError: true };
+
+  static getDerivedStateFromError(error: Error) {
+    return {
+      hasError: true,
+      errorMessage: error?.message || 'Không thể tải tệp mô hình 3D (.glb).',
+    };
   }
-  componentDidUpdate(prevProps: { children: React.ReactNode }) {
-    if (prevProps.children !== this.props.children && this.state.hasError) {
-      this.setState({ hasError: false });
+
+  componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, errorMessage: '' });
     }
   }
+
   render() {
-    if (this.state.hasError) return this.props.fallback;
+    if (this.state.hasError) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-2.5 px-4 text-center">
+          <p className="text-xs font-semibold text-rose-500">Lỗi tải Model 3D</p>
+          <p
+            className={`max-w-[260px] break-words text-[11px] leading-relaxed ${
+              this.props.darkMode ? 'text-zinc-400' : 'text-zinc-600'
+            }`}
+          >
+            {this.state.errorMessage}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              this.setState({ hasError: false, errorMessage: '' });
+              this.props.onResetDefault();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-600 active:scale-95"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Đặt lại model mặc định
+          </button>
+        </div>
+      );
+    }
     return this.props.children;
   }
 }
@@ -672,6 +712,7 @@ export default function CoachCharacter3D({
   overrideYOffset,
   compact = false,
   darkMode = true,
+  onResetDefaultModel,
 }: CoachCharacter3DProps) {
   const safeAppearance = appearance || DEFAULT_COACH_APPEARANCE;
   const safePhrases = phrases || DEFAULT_COACH_PHRASES;
@@ -682,6 +723,7 @@ export default function CoachCharacter3D({
   const [isLoadingVoice, setIsLoadingVoice] = useState(false);
   const [muted, setMuted] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [forceDefaultModel, setForceDefaultModel] = useState(false);
   const pointerRef = useRef({ x: 0, y: 0 });
 
   const moodPhrases: CoachPhraseEntry[] = useMemo(() => {
@@ -691,7 +733,8 @@ export default function CoachCharacter3D({
 
   const currentEntry = moodPhrases[phraseIndex % moodPhrases.length] || moodPhrases[0];
 
-  const activeGlbUrl = globalCoach?.glb_url || customGlbUrl || null;
+  const rawGlbUrl = globalCoach?.glb_url || customGlbUrl || null;
+  const activeGlbUrl = forceDefaultModel ? null : rawGlbUrl;
   const activeScale =
     overrideScale !== null && overrideScale !== undefined
       ? overrideScale
@@ -704,6 +747,10 @@ export default function CoachCharacter3D({
       : globalCoach?.glb_url
         ? globalCoach.model_y_offset
         : 0.0;
+
+  useEffect(() => {
+    setForceDefaultModel(false);
+  }, [rawGlbUrl]);
 
   useEffect(() => {
     setPhraseIndex(0);
@@ -779,26 +826,33 @@ export default function CoachCharacter3D({
     pointerRef.current.y = 0;
   };
 
+  const handleResetDefault = () => {
+    setForceDefaultModel(true);
+    if (onResetDefaultModel) {
+      void onResetDefaultModel();
+    }
+  };
+
   return (
     <div
-      className={`relative flex flex-col justify-between overflow-hidden rounded-[22px] border transition-colors ${
+      className={`relative flex flex-col justify-between overflow-hidden rounded-3xl border transition-colors ${
         darkMode
-          ? 'border-white/[0.07] bg-[#111114]'
-          : 'border-zinc-200/80 bg-white'
-      } ${compact ? 'h-[248px] p-3' : 'h-full min-h-[296px] p-3.5'}`}
+          ? 'border-white/[0.08] bg-[#141416]'
+          : 'border-black/[0.05] bg-white shadow-[0_2px_12px_rgba(0,0,0,0.04)]'
+      } ${compact ? 'h-[256px] p-4' : 'h-full min-h-[320px] p-5'}`}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
     >
-      {/* Top status & controls */}
+      {/* Top minimal status dot + audio controls */}
       <div className="relative z-10 flex items-center justify-between gap-2">
         <span
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${meta.badgeClass}`}
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+            darkMode ? 'bg-white/[0.06] text-zinc-300' : 'bg-[#F5F5F7] text-zinc-700'
+          }`}
         >
           <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              isSpeaking ? 'animate-ping' : ''
-            }`}
-            style={{ backgroundColor: meta.rimColor }}
+            className={`h-2 w-2 rounded-full ${isSpeaking ? 'animate-ping' : ''}`}
+            style={{ backgroundColor: meta.dotColor }}
           />
           {meta.label}
         </span>
@@ -808,10 +862,10 @@ export default function CoachCharacter3D({
             type="button"
             onClick={handleToggleMute}
             aria-label={muted ? 'Bật tiếng Coach' : 'Tắt tiếng Coach'}
-            className={`flex h-7 w-7 items-center justify-center rounded-full border transition ${
+            className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
               darkMode
-                ? 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'
-                : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100'
+                ? 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+                : 'bg-[#F5F5F7] text-zinc-600 hover:bg-zinc-200/80'
             }`}
           >
             {muted ? <VolumeX className="h-3.5 w-3.5 text-rose-500" /> : <Volume2 className="h-3.5 w-3.5" />}
@@ -821,12 +875,12 @@ export default function CoachCharacter3D({
             type="button"
             onClick={handleTriggerSpeak}
             disabled={muted}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition active:scale-95 disabled:opacity-40 ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition active:scale-95 disabled:opacity-40 ${
               isSpeaking
-                ? 'bg-emerald-500 text-white shadow-sm shadow-emerald-500/30'
+                ? 'bg-emerald-500 text-white'
                 : darkMode
-                  ? 'border border-white/10 bg-white/10 text-zinc-100 hover:bg-white/15'
-                  : 'border border-zinc-200 bg-zinc-100 text-zinc-800 hover:bg-zinc-200'
+                  ? 'bg-white text-black hover:bg-zinc-200'
+                  : 'bg-zinc-900 text-white hover:bg-zinc-800'
             }`}
           >
             {isLoadingVoice ? (
@@ -834,40 +888,38 @@ export default function CoachCharacter3D({
             ) : (
               <Volume2 className="h-3.5 w-3.5" />
             )}
-            {isLoadingVoice ? 'Đang nói...' : isSpeaking ? 'Dừng' : '🔊 Nói'}
+            {isLoadingVoice ? '...' : isSpeaking ? 'Dừng' : 'Nói'}
           </button>
         </div>
       </div>
 
-      {/* 3D WebGL Stage */}
+      {/* Clean Studio-Lit 3D Pedestal */}
       <div
         onClick={handleTriggerSpeak}
         className={`relative w-full flex-1 cursor-pointer select-none ${
-          compact ? 'min-h-[145px]' : 'min-h-[180px]'
+          compact ? 'min-h-[145px]' : 'min-h-[190px]'
         }`}
-        title="Chạm để Coach nhắc nhở bằng giọng tiếng Việt"
+        title="Chạm để nghe Coach nhắc nhở"
       >
         <div
-          className="pointer-events-none absolute inset-x-8 top-4 bottom-4 rounded-full opacity-20 blur-2xl"
-          style={{
-            background: `radial-gradient(circle, ${meta.rimColor} 0%, transparent 70%)`,
-          }}
+          className={`pointer-events-none absolute inset-x-10 bottom-3 h-7 rounded-full blur-xl ${
+            darkMode ? 'bg-white/[0.06]' : 'bg-black/[0.06]'
+          }`}
         />
+
         <CanvasErrorBoundary
-          fallback={
-            <div className="flex h-full items-center justify-center text-xs text-zinc-500">
-              Không thể tải khung 3D — thử đặt lại model mặc định.
-            </div>
-          }
+          resetKey={activeGlbUrl || 'default'}
+          darkMode={darkMode}
+          onResetDefault={handleResetDefault}
         >
           <Canvas
             dpr={[1, 1.5]}
-            camera={{ position: [0, 0.45, 3.05], fov: 36 }}
+            camera={{ position: [0, 0.15, 2.95], fov: 36 }}
             gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
           >
-            <ambientLight intensity={0.75} />
+            <ambientLight intensity={0.8} />
             <directionalLight position={[2.5, 4, 3]} intensity={1.35} castShadow />
-            <directionalLight position={[-2.5, 2, -2]} intensity={0.85} color={meta.rimColor} />
+            <directionalLight position={[-2.5, 2, -2]} intensity={0.75} color={meta.rimColor} />
             <Suspense
               fallback={
                 <SculptedTrainerMesh
@@ -895,22 +947,22 @@ export default function CoachCharacter3D({
                 />
               )}
             </Suspense>
-            <ContactShadows position={[0, -0.92, 0]} opacity={0.35} scale={3.2} blur={2.4} />
+            <ContactShadows position={[0, -0.95, 0]} opacity={0.32} scale={3.0} blur={2.4} />
           </Canvas>
         </CanvasErrorBoundary>
       </div>
 
-      {/* Speech subtitle bubble */}
+      {/* Floating Glass Speech Bubble */}
       <div
-        className={`relative z-10 rounded-xl border px-3 py-2 text-[12px] leading-snug ${
+        className={`relative z-10 rounded-2xl border px-3.5 py-2.5 text-xs leading-relaxed backdrop-blur-md ${
           darkMode
-            ? 'border-white/[0.08] bg-zinc-900/90 text-zinc-200'
-            : 'border-zinc-200 bg-zinc-50 text-zinc-700'
+            ? 'border-white/[0.08] bg-white/[0.04] text-zinc-200'
+            : 'border-black/[0.05] bg-[#F5F5F7]/90 text-zinc-700'
         }`}
       >
         <p className="line-clamp-2 font-medium">&ldquo;{currentEntry?.text}&rdquo;</p>
         {voiceError && (
-          <p className="mt-1 text-[10px] font-medium text-rose-500">{voiceError}</p>
+          <p className="mt-1 text-[11px] font-medium text-rose-500">{voiceError}</p>
         )}
       </div>
     </div>

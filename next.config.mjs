@@ -5,10 +5,11 @@ const SUPABASE_WSS = SUPABASE_URL.replace(/^https:/, 'wss:');
 
 const CSP_DIRECTIVES = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://www.gstatic.com",
+  "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data: blob: ${SUPABASE_URL} https://*.supabase.co`,
-  `connect-src 'self' blob: ${SUPABASE_URL} ${SUPABASE_WSS} https://*.supabase.co wss://*.supabase.co`,
+  `connect-src 'self' blob: data: https://www.gstatic.com ${SUPABASE_URL} ${SUPABASE_WSS} https://*.supabase.co wss://*.supabase.co`,
   `media-src 'self' blob: ${SUPABASE_URL} https://*.supabase.co`,
   "font-src 'self' data:",
   "object-src 'none'",

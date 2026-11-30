@@ -331,7 +331,7 @@ export function ChoreBoard({
         (featureFlags.recurring_tasks && recurringSummary.total > 0) ||
         sharedPartyFund.show_banner) && (
         <div
-          className={`bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl px-3.5 py-2.5 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs tabular-nums ${
+          className={`bg-white dark:bg-[#141416] border border-black/[0.05] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.04)] rounded-3xl px-4 py-3 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs tabular-nums ${
             (featureFlags.recurring_tasks && recurringSummary.total > 0) || sharedPartyFund.show_banner
               ? 'flex'
               : 'flex md:hidden'
@@ -439,7 +439,7 @@ export function ChoreBoard({
             </h2>
           </div>
 
-          <div className="bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl divide-y divide-[#F3F4F6] dark:divide-[#334155] overflow-hidden">
+          <div className="bg-white dark:bg-[#141416] border border-black/[0.05] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.04)] rounded-3xl divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden">
             {visibleAssignments.map((a) => {
               const linkedChore = choreById.get(a.chore_id);
               const isMissed = a.cycle_status === 'missed';
@@ -735,7 +735,7 @@ export function ChoreBoard({
             </p>
           </div>
         ) : (
-          <div className="bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl divide-y divide-[#F3F4F6] dark:divide-[#334155] overflow-hidden">
+          <div className="bg-white dark:bg-[#141416] border border-black/[0.05] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.04)] rounded-3xl divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden">
             {filteredChores.map((chore) => {
               const latest = latestLogByChore.get(chore.id);
               const cooldownMs = Math.max(0, chore.cooldown_minutes) * 60_000;
@@ -753,7 +753,7 @@ export function ChoreBoard({
               return (
                 <div
                   key={chore.id}
-                  className="px-3.5 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:bg-[#F8F9FA]/70 dark:hover:bg-[#0F172A]/40 transition"
+                  className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:bg-[#F5F5F7]/70 dark:hover:bg-white/[0.03] transition"
                 >
                   {/* Top Row (Mobile full-width for Title & Status + far-right •••; Desktop Left Flex-1) */}
                   <div className="flex items-start sm:items-center justify-between gap-2.5 sm:flex-1 sm:min-w-0">

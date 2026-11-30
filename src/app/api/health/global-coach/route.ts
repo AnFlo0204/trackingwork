@@ -10,7 +10,7 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 
 export const dynamic = 'force-dynamic';
 
-const MAX_GLOBAL_GLB_BYTES = 25 * 1024 * 1024; // 25MB
+const MAX_GLOBAL_GLB_BYTES = 30 * 1024 * 1024; // 30MB
 const CONFIG_KEY = 'global_3d_coach';
 
 interface StoredGlobalCoachRow extends GlobalCoachConfig {
@@ -166,7 +166,11 @@ export async function POST(req: Request) {
 
     if (typeof body.storagePath === 'string' && body.storagePath.trim()) {
       const candidate = body.storagePath.trim();
-      if (!candidate.startsWith('coach-3d/') || !candidate.toLowerCase().endsWith('.glb')) {
+      const validPath =
+        (candidate.startsWith('coach-3d/') || candidate.startsWith('coach-')) &&
+        candidate.toLowerCase().endsWith('.glb') &&
+        !candidate.includes('..');
+      if (!validPath) {
         return NextResponse.json({ error: 'Đường dẫn tệp .glb không hợp lệ.' }, { status: 400 });
       }
       const { data: pub } = supabase.storage.from('global-assets').getPublicUrl(candidate);
