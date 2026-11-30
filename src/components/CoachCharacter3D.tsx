@@ -10,7 +10,7 @@ import React, {
   useState,
 } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { ContactShadows, Environment, useGLTF } from '@react-three/drei';
+import { ContactShadows, Environment, Lightformer, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { Loader2, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { coachVoiceEngine } from '@/lib/coachVoicePlayer';
@@ -922,7 +922,36 @@ export default function CoachCharacter3D({
                 />
               }
             >
-              <Environment preset="studio" />
+              <Environment resolution={256}>
+                <Lightformer
+                  form="rect"
+                  intensity={2.2}
+                  position={[0, 4, 4]}
+                  scale={[6, 3, 1]}
+                  color="#ffffff"
+                />
+                <Lightformer
+                  form="circle"
+                  intensity={1.5}
+                  position={[-4, 2, 2]}
+                  scale={4}
+                  color="#a7f3d0"
+                />
+                <Lightformer
+                  form="circle"
+                  intensity={1.5}
+                  position={[4, 2, -2]}
+                  scale={4}
+                  color="#bae6fd"
+                />
+                <Lightformer
+                  form="rect"
+                  intensity={0.9}
+                  position={[0, -3, 2]}
+                  scale={[6, 2, 1]}
+                  color="#e2e8f0"
+                />
+              </Environment>
               {activeGlbUrl ? (
                 <CustomGlbModel
                   key={activeGlbUrl}
