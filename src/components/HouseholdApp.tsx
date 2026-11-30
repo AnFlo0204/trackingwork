@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type TouchEvent } from 'react';
+import { useRouter } from 'next/navigation';
 import useSWR from 'swr';
 import {
   BarChart3,
@@ -12,6 +13,7 @@ import {
   LogOut,
   Moon,
   RefreshCw,
+  Scale,
   Shield,
   Sun,
   Wallet,
@@ -26,6 +28,7 @@ import type {
   ChoreLogItem,
   ProfilePublic,
 } from '@/lib/types';
+import { DualHubLauncher } from './DualHubLauncher';
 import { MemberAvatar } from './MemberAvatar';
 import { LoginScreen } from './LoginScreen';
 import { InstallBanner } from './InstallBanner';
@@ -61,10 +64,18 @@ async function bootstrapFetcher(url: string): Promise<BootstrapPayload | null> {
   return payload;
 }
 
-export function HouseholdApp({ initialAuthed }: { initialAuthed: boolean }) {
+export function HouseholdApp({
+  initialAuthed,
+  initialSkipHub = false,
+}: {
+  initialAuthed: boolean;
+  initialSkipHub?: boolean;
+}) {
+  const router = useRouter();
   const [darkMode, setDarkMode] = useState(false);
   const [authed, setAuthed] = useState(initialAuthed);
   const [checkingSession, setCheckingSession] = useState(!initialAuthed);
+  const [showHubLauncher, setShowHubLauncher] = useState(false);
   const [tab, setTab] = useState<TabKey>('chores');
 
   const [captureTarget, setCaptureTarget] = useState<CaptureTarget | null>(null);
@@ -327,6 +338,9 @@ export function HouseholdApp({ initialAuthed }: { initialAuthed: boolean }) {
   async function handleLoginSuccess(_user: ProfilePublic) {
     setAuthed(true);
     setTab('chores');
+    if (!initialSkipHub) {
+      setShowHubLauncher(true);
+    }
     await mutate();
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
       Notification.requestPermission().then(setNotifPermission).catch(() => undefined);
@@ -337,6 +351,7 @@ export function HouseholdApp({ initialAuthed }: { initialAuthed: boolean }) {
     await fetch('/api/auth/logout', { method: 'POST' });
     setInMemorySigningKey(null);
     setAuthed(false);
+    setShowHubLauncher(false);
     await mutate(null, false);
   }
 
@@ -473,6 +488,19 @@ export function HouseholdApp({ initialAuthed }: { initialAuthed: boolean }) {
 
   if (!data) return null;
 
+  if (showHubLauncher) {
+    return (
+      <DualHubLauncher
+        me={data.me}
+        darkMode={darkMode}
+        onToggleDark={() => setDarkMode((d) => !d)}
+        onSelectChores={() => setShowHubLauncher(false)}
+        onSelectHealth={() => router.push('/health')}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
   const bonusRewardConfig = data.bonusRewardConfig || { enabled: true, max_delegated_bonus: 100000 };
   const canAwardBonus = (isAdmin || isDelegatedAssigner) && bonusRewardConfig.enabled;
   const maxDelegatedCap = isAdmin ? null : bonusRewardConfig.max_delegated_bonus;
@@ -572,6 +600,21 @@ export function HouseholdApp({ initialAuthed }: { initialAuthed: boolean }) {
                     </button>
                   );
                 })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  haptic(10);
+                  router.push('/health');
+                }}
+                className="w-full h-10 px-3 rounded-xl text-sm font-semibold flex items-center justify-between text-[#0284C7] dark:text-[#38BDF8] hover:bg-[#F0F9FF] dark:hover:bg-[#0C4A6E]/30 transition"
+              >
+                <span className="inline-flex items-center gap-2.5 truncate">
+                  <Scale className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Cân nặng</span>
+                </span>
+                <Lock className="w-3 h-3 shrink-0 opacity-75" />
+              </button>
             </nav>
           </div>
 
@@ -659,6 +702,18 @@ export function HouseholdApp({ initialAuthed }: { initialAuthed: boolean }) {
                 type="button"
                 onClick={() => {
                   haptic(10);
+                  router.push('/health');
+                }}
+                aria-label="Cân nặng"
+                title="Cân nặng"
+                className="w-11 h-11 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-[#F0F9FF] dark:bg-[#0C4A6E]/50 flex items-center justify-center text-[#0284C7] dark:text-[#38BDF8] active:scale-95 transition"
+              >
+                <Scale className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  haptic(10);
                   setNotifOpen(true);
                 }}
                 aria-label="Thông báo"
@@ -712,6 +767,17 @@ export function HouseholdApp({ initialAuthed }: { initialAuthed: boolean }) {
               {isValidating && (
                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#059669]" />
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  haptic(10);
+                  router.push('/health');
+                }}
+                className="h-9 px-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-[#F0F9FF] dark:bg-[#0C4A6E]/40 text-xs font-semibold text-[#0284C7] dark:text-[#38BDF8] inline-flex items-center gap-1.5 hover:border-[#0284C7] transition"
+              >
+                <Scale className="w-3.5 h-3.5" />
+                Cân nặng
+              </button>
             </div>
           </header>
 
