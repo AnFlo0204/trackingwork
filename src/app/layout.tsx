@@ -1,14 +1,22 @@
 import type { Metadata, Viewport } from 'next';
+import { Be_Vietnam_Pro } from 'next/font/google';
 import { SecurityShield } from '@/components/SecurityShield';
 import './globals.css';
 
+const beVietnamPro = Be_Vietnam_Pro({
+  subsets: ['vietnamese', 'latin'],
+  weight: ['400', '500', '600', '700', '800'],
+  display: 'swap',
+  variable: '--font-be-vietnam',
+});
+
 export const metadata: Metadata = {
-  title: 'Việc Nhà — trackingwork',
-  description: 'Ứng dụng theo dõi việc nhà dành cho gia đình & nhóm ở ghép, xác thực camera thời gian thực.',
+  title: 'trackingwork — Không gian Việc Nhà & Sức Khỏe',
+  description: 'Ứng dụng theo dõi việc nhà và sức khỏe cá nhân chuẩn Apple VisionOS Liquid Glass.',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
-    statusBarStyle: 'default',
+    statusBarStyle: 'black-translucent',
     title: 'trackingwork',
   },
   icons: {
@@ -26,7 +34,7 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: 'cover',
-  themeColor: '#059669',
+  themeColor: '#03050A',
 };
 
 export default function RootLayout({
@@ -35,8 +43,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="vi" suppressHydrationWarning>
-      <body className="font-sans antialiased bg-[#E5E7EB] dark:bg-[#090D16] text-[#111827] dark:text-[#F8FAFC] min-h-screen">
+    <html lang="vi" className={beVietnamPro.variable} suppressHydrationWarning>
+      <body
+        className={`${beVietnamPro.className} antialiased bg-[#ECF0F6] dark:bg-[#03050A] text-[#0F172A] dark:text-[#F8FAFC] min-h-screen selection:bg-emerald-500/30`}
+      >
         <SecurityShield>{children}</SecurityShield>
       </body>
     </html>

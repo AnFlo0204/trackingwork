@@ -36,7 +36,7 @@ export function WeightChart({ logs, targetWeightKg }: WeightChartProps) {
   const span = Math.max(1.8, maxW - minW);
 
   const w = 340;
-  const h = 116;
+  const h = 118;
   const padX = 14;
   const padY = 14;
   const innerW = w - padX * 2;
@@ -68,10 +68,22 @@ export function WeightChart({ logs, targetWeightKg }: WeightChartProps) {
     <div className="pt-2">
       <svg viewBox={`0 0 ${w} ${h}`} className="h-28 w-full overflow-visible">
         <defs>
-          <linearGradient id="weightAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#10B981" stopOpacity="0.26" />
-            <stop offset="100%" stopColor="#10B981" stopOpacity="0.0" />
+          <linearGradient id="visionWeightStroke" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#10B981" />
+            <stop offset="100%" stopColor="#06B6D4" />
           </linearGradient>
+          <linearGradient id="visionWeightArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#10B981" stopOpacity="0.32" />
+            <stop offset="60%" stopColor="#06B6D4" stopOpacity="0.08" />
+            <stop offset="100%" stopColor="#06B6D4" stopOpacity="0.0" />
+          </linearGradient>
+          <filter id="visionCurveGlow" x="-15%" y="-25%" width="130%" height="150%">
+            <feGaussianBlur stdDeviation="3" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
         </defs>
 
         {targetY !== null && (
@@ -81,7 +93,7 @@ export function WeightChart({ logs, targetWeightKg }: WeightChartProps) {
               y1={targetY}
               x2={w - padX}
               y2={targetY}
-              stroke="#10B981"
+              stroke="#34D399"
               strokeDasharray="4 4"
               strokeOpacity="0.55"
               strokeWidth="1.25"
@@ -92,7 +104,7 @@ export function WeightChart({ logs, targetWeightKg }: WeightChartProps) {
               textAnchor="end"
               fontSize="10"
               fontWeight="600"
-              fill="#10B981"
+              fill="#34D399"
               className="tabular-nums"
             >
               Mục tiêu {targetWeightKg?.toFixed(1)}kg
@@ -100,16 +112,17 @@ export function WeightChart({ logs, targetWeightKg }: WeightChartProps) {
           </>
         )}
 
-        {areaPath && <path d={areaPath} fill="url(#weightAreaGrad)" />}
+        {areaPath && <path d={areaPath} fill="url(#visionWeightArea)" />}
 
         {points.length > 1 && (
           <path
             d={linePath}
             fill="none"
-            stroke="#10B981"
-            strokeWidth="2.4"
+            stroke="url(#visionWeightStroke)"
+            strokeWidth="2.8"
             strokeLinecap="round"
             strokeLinejoin="round"
+            filter="url(#visionCurveGlow)"
           />
         )}
 
@@ -117,11 +130,14 @@ export function WeightChart({ logs, targetWeightKg }: WeightChartProps) {
           const isLast = idx === points.length - 1;
           return (
             <g key={`${pt.date}-${idx}`}>
+              {isLast && (
+                <circle cx={pt.x} cy={pt.y} r="9" fill="#06B6D4" fillOpacity="0.22" />
+              )}
               <circle
                 cx={pt.x}
                 cy={pt.y}
                 r={isLast ? 4.5 : 2.5}
-                fill={isLast ? '#10B981' : '#34D399'}
+                fill={isLast ? '#06B6D4' : '#34D399'}
                 stroke={isLast ? '#FFFFFF' : 'none'}
                 strokeWidth={isLast ? 2 : 0}
               />

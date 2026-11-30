@@ -724,16 +724,14 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
     );
   }
 
-  // Apple-grade OLED Black / Soft Gray Surface Tokens
-  const canvasBg = darkMode ? 'bg-[#000000] text-white' : 'bg-[#F5F5F7] text-[#1D1D1F]';
-  const cardSurface = darkMode
-    ? 'rounded-3xl border border-white/[0.08] bg-[#141416]'
-    : 'rounded-3xl border border-black/[0.05] bg-white shadow-[0_2px_12px_rgba(0,0,0,0.04)]';
+  // VisionOS Liquid Glass Surface Tokens
+  const canvasBg = 'vision-canvas text-slate-900 dark:text-white';
+  const cardSurface = 'glass-card';
 
   if (isLoading || !data) {
     return (
       <div className={`flex min-h-screen items-center justify-center p-6 ${canvasBg}`}>
-        <div className="flex items-center gap-2.5 text-sm text-zinc-400">
+        <div className="glass-pill flex items-center gap-2.5 rounded-full px-5 py-3 text-sm font-medium">
           <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
           Đang tải không gian sức khỏe...
         </div>
@@ -753,19 +751,27 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
     );
   }
 
-  // Sleek 270-degree Calorie Arc Ring Geometry
-  const ringRadius = 78;
-  const ringCircumference = 2 * Math.PI * ringRadius;
-  const arcFraction = 0.78;
-  const arcLength = ringCircumference * arcFraction;
-  const filledArcLength = arcLength * Math.min(1, Math.max(0, progressRatio));
+  // Concentric Apple Watch / Oura Luminous Rings Geometry
+  const outerRadius = 82;
+  const outerCirc = 2 * Math.PI * outerRadius;
+  const outerFilled = outerCirc * Math.min(1, Math.max(0.02, progressRatio));
 
   const waterTargetMl = 2000;
+  const waterRatio = Math.min(1, Math.max(0, (data.todayWaterMl || 0) / waterTargetMl));
+  const innerRadius = 64;
+  const innerCirc = 2 * Math.PI * innerRadius;
+  const innerFilled = innerCirc * Math.max(0.02, waterRatio);
+
   const waterSegments = 8;
   const filledWaterSegments = Math.min(
     waterSegments,
     Math.floor((data.todayWaterMl || 0) / (waterTargetMl / waterSegments)),
   );
+
+  const ringGradStart =
+    remainingKcal < 0 ? '#FB7185' : progressRatio >= 0.85 ? '#FBBF24' : '#34D399';
+  const ringGradEnd =
+    remainingKcal < 0 ? '#E11D48' : progressRatio >= 0.85 ? '#F97316' : '#06B6D4';
 
   const deltaWeight =
     currentWeightKg !== null && targetWeightKg !== null
@@ -773,7 +779,7 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
       : null;
 
   return (
-    <div className={`min-h-screen ${canvasBg} pb-32 transition-colors duration-200`}>
+    <div className={`min-h-screen ${canvasBg} pb-36 transition-colors duration-300`}>
       <input
         ref={fileInputRef}
         type="file"
@@ -783,57 +789,33 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
         onChange={(e) => void handleSelectMealPhoto(e)}
       />
 
-      {/* TOP BAR: SEGMENTED PILL SWITCHER + DATE SELECTOR + SETTINGS */}
+      {/* TOP BAR: VISIONOS TRANSLUCENT GLASS BAR */}
       <header
-        className={`sticky top-0 z-30 border-b backdrop-blur-2xl ${
-          darkMode
-            ? 'border-white/[0.08] bg-black/80'
-            : 'border-black/[0.05] bg-[#F5F5F7]/85'
-        }`}
+        className="glass-bar sticky top-0 z-30"
         style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}
       >
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 pb-3 sm:px-6">
-          {/* Minimalist Segmented Pill Switcher (Việc nhà | Sức khỏe) */}
-          <div
-            className={`inline-flex items-center rounded-full p-1 text-xs font-semibold ${
-              darkMode ? 'bg-[#141416] border border-white/[0.08]' : 'bg-black/[0.06]'
-            }`}
-          >
+          {/* VisionOS Glass Segmented Switcher */}
+          <div className="glass-pill inline-flex items-center rounded-full p-1 text-xs font-semibold">
             <button
               type="button"
               onClick={() => router.push('/')}
-              className={`rounded-full px-3 py-1.5 transition ${
-                darkMode
-                  ? 'text-zinc-400 hover:text-white'
-                  : 'text-zinc-600 hover:text-zinc-900'
-              }`}
+              className="rounded-full px-3.5 py-1.5 text-slate-600 transition hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
             >
               Việc nhà
             </button>
-            <span
-              className={`rounded-full px-3 py-1.5 ${
-                darkMode
-                  ? 'bg-white text-black shadow-sm'
-                  : 'bg-white text-zinc-900 shadow-sm'
-              }`}
-            >
+            <span className="btn-luminous rounded-full px-3.5 py-1.5">
               Sức khỏe
             </span>
           </div>
 
-          {/* Clean Date Selector */}
-          <div
-            className={`inline-flex items-center gap-0.5 rounded-full px-1 py-1 ${
-              darkMode
-                ? 'border border-white/[0.08] bg-[#141416]'
-                : 'bg-white shadow-[0_1px_4px_rgba(0,0,0,0.05)]'
-            }`}
-          >
+          {/* Clean Glass Date Capsule */}
+          <div className="glass-pill inline-flex items-center gap-0.5 rounded-full px-1 py-1">
             <button
               type="button"
               onClick={() => handleShiftDate(-1)}
               aria-label="Ngày trước"
-              className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 transition hover:text-emerald-500"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition hover:text-emerald-500 dark:text-slate-400"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -845,25 +827,21 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
               onClick={() => handleShiftDate(1)}
               disabled={isToday}
               aria-label="Ngày sau"
-              className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 transition hover:text-emerald-500 disabled:opacity-30"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-slate-500 transition hover:text-emerald-500 disabled:opacity-30 dark:text-slate-400"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
 
-          {/* Theme + Settings Icon */}
+          {/* Theme + Settings Glass Buttons */}
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}
               aria-label="Đổi giao diện sáng/tối"
-              className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
-                darkMode
-                  ? 'border border-white/[0.08] bg-[#141416] text-zinc-300 hover:bg-white/10'
-                  : 'bg-white text-zinc-700 shadow-[0_1px_4px_rgba(0,0,0,0.06)] hover:bg-zinc-50'
-              }`}
+              className="glass-pill flex h-9 w-9 items-center justify-center rounded-full transition hover:scale-105 active:scale-95"
             >
-              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {darkMode ? <Sun className="h-4 w-4 text-amber-300" /> : <Moon className="h-4 w-4 text-indigo-600" />}
             </button>
             <button
               type="button"
@@ -872,11 +850,7 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                 setSettingsOpen(true);
               }}
               aria-label="Cài đặt"
-              className={`flex h-9 w-9 items-center justify-center rounded-full transition active:scale-95 ${
-                darkMode
-                  ? 'border border-white/[0.08] bg-[#141416] text-zinc-200 hover:bg-white/10'
-                  : 'bg-white text-zinc-800 shadow-[0_1px_4px_rgba(0,0,0,0.06)] hover:bg-zinc-50'
-              }`}
+              className="glass-pill flex h-9 w-9 items-center justify-center rounded-full transition hover:scale-105 active:scale-95"
             >
               <Settings className="h-4 w-4" />
             </button>
@@ -888,10 +862,8 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
       {toast && (
         <div className="fixed left-1/2 top-20 z-50 -translate-x-1/2">
           <div
-            className={`rounded-full border px-4 py-2 text-xs font-semibold shadow-2xl backdrop-blur-xl ${
-              toast.type === 'ok'
-                ? 'border-emerald-500/30 bg-emerald-950/90 text-emerald-300'
-                : 'border-rose-500/30 bg-rose-950/90 text-rose-300'
+            className={`glass-pill rounded-full px-4 py-2 text-xs font-semibold ${
+              toast.type === 'ok' ? 'text-emerald-500' : 'text-rose-500'
             }`}
           >
             {toast.text}
@@ -899,13 +871,17 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
         </div>
       )}
 
-      {/* MAIN 3-TIER SPACIOUS LAYOUT */}
+      {/* MAIN 3-TIER VISIONOS SPATIAL LAYOUT */}
       <main className="mx-auto max-w-5xl space-y-5 px-4 pt-5 sm:px-6 sm:pt-7">
-        {/* TIER 1 — HERO SHOWCASE CARD (SPLIT: CALORIE ARC RING | 3D COACH) */}
+        {/* TIER 1 — HERO SHOWCASE: LUMINOUS CONCENTRIC RINGS | 3D SPATIAL COACH */}
         <section className="grid grid-cols-1 gap-5 md:grid-cols-12">
           <div className={`${cardSurface} flex flex-col justify-between p-5 sm:p-7 md:col-span-7`}>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-zinc-400">Năng lượng hôm nay</span>
+              <div>
+                <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:text-slate-400">
+                  Năng lượng hôm nay
+                </span>
+              </div>
 
               {editingGoal ? (
                 <div className="flex items-center gap-1.5">
@@ -917,23 +893,21 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                       if (e.key === 'Enter') void handleSaveInlineGoal();
                       if (e.key === 'Escape') setEditingGoal(false);
                     }}
-                    className={`w-20 rounded-xl border px-2.5 py-1 text-right text-xs font-semibold tabular-nums focus:border-emerald-500 focus:outline-none ${
-                      darkMode ? 'border-white/15 bg-black text-white' : 'border-black/15 bg-[#F5F5F7]'
-                    }`}
+                    className="w-20 rounded-xl border border-white/20 bg-black/40 px-2.5 py-1 text-right text-xs font-semibold tabular-nums focus:border-emerald-400 focus:outline-none"
                     autoFocus
                   />
                   <button
                     type="button"
                     onClick={() => void handleSaveInlineGoal()}
                     disabled={busyAction === 'inline-goal'}
-                    className="rounded-full bg-emerald-500 p-1.5 text-white"
+                    className="btn-luminous rounded-full p-1.5"
                   >
                     <Check className="h-3 w-3" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setEditingGoal(false)}
-                    className="rounded-full p-1.5 text-zinc-400"
+                    className="rounded-full p-1.5 text-slate-400"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -945,11 +919,7 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                     setGoalDraft(String(data.baseDailyGoal));
                     setEditingGoal(true);
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium tabular-nums transition ${
-                    darkMode
-                      ? 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.1]'
-                      : 'bg-[#F5F5F7] text-zinc-600 hover:bg-zinc-200/70'
-                  }`}
+                  className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold tabular-nums transition hover:scale-[1.02]"
                 >
                   Mục tiêu {effectiveGoal.toLocaleString('vi-VN')} kcal
                   <Pencil className="h-3 w-3 opacity-60" />
@@ -957,93 +927,124 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
               )}
             </div>
 
-            {/* Calorie Arc Ring + 3 Clean Macro Pills */}
+            {/* Concentric Glowing Apple Watch Activity Rings + Macro Capsules */}
             <div className="my-5 flex flex-col items-center gap-6 sm:flex-row">
-              <div className="relative flex h-[190px] w-[190px] shrink-0 items-center justify-center">
-                <svg viewBox="0 0 190 190" className="h-full w-full">
+              <div className="relative flex h-[206px] w-[206px] shrink-0 items-center justify-center">
+                <svg viewBox="0 0 206 206" className="h-full w-full -rotate-90 overflow-visible">
+                  <defs>
+                    <linearGradient id="calRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor={ringGradStart} />
+                      <stop offset="100%" stopColor={ringGradEnd} />
+                    </linearGradient>
+                    <linearGradient id="waterRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#38BDF8" />
+                      <stop offset="100%" stopColor="#818CF8" />
+                    </linearGradient>
+                    <filter id="ringGlow" x="-20%" y="-20%" width="140%" height="140%">
+                      <feGaussianBlur stdDeviation="4" result="blur" />
+                      <feMerge>
+                        <feMergeNode in="blur" />
+                        <feMergeNode in="SourceGraphic" />
+                      </feMerge>
+                    </filter>
+                  </defs>
+
+                  {/* Outer Track (Calories) */}
                   <circle
-                    cx="95"
-                    cy="95"
-                    r={ringRadius}
+                    cx="103"
+                    cy="103"
+                    r={outerRadius}
                     fill="none"
-                    stroke={darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)'}
+                    stroke={darkMode ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)'}
                     strokeWidth="12"
-                    strokeLinecap="round"
-                    strokeDasharray={`${arcLength} ${ringCircumference}`}
-                    transform="rotate(130 95 95)"
                   />
                   <circle
-                    cx="95"
-                    cy="95"
-                    r={ringRadius}
+                    cx="103"
+                    cy="103"
+                    r={outerRadius}
                     fill="none"
-                    stroke={ringColor}
+                    stroke="url(#calRingGrad)"
                     strokeWidth="12"
                     strokeLinecap="round"
-                    strokeDasharray={`${filledArcLength} ${ringCircumference}`}
-                    transform="rotate(130 95 95)"
+                    strokeDasharray={`${outerFilled} ${outerCirc}`}
+                    filter="url(#ringGlow)"
+                    className="transition-all duration-700 ease-out"
+                  />
+
+                  {/* Inner Track (Hydration) */}
+                  <circle
+                    cx="103"
+                    cy="103"
+                    r={innerRadius}
+                    fill="none"
+                    stroke={darkMode ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.06)'}
+                    strokeWidth="9"
+                  />
+                  <circle
+                    cx="103"
+                    cy="103"
+                    r={innerRadius}
+                    fill="none"
+                    stroke="url(#waterRingGrad)"
+                    strokeWidth="9"
+                    strokeLinecap="round"
+                    strokeDasharray={`${innerFilled} ${innerCirc}`}
                     className="transition-all duration-700 ease-out"
                   />
                 </svg>
+
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="text-xs font-medium text-zinc-400">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                     {remainingKcal >= 0 ? 'Còn lại' : 'Vượt'}
                   </span>
                   <span
-                    className="mt-0.5 text-[46px] font-bold leading-none tracking-[-0.03em] tabular-nums"
-                    style={{ color: remainingKcal < 0 ? '#F43F5E' : undefined }}
+                    className="mt-0.5 text-[42px] font-extrabold leading-none tracking-[-0.04em] tabular-nums"
+                    style={{ color: remainingKcal < 0 ? '#FB7185' : undefined }}
                   >
                     {Math.abs(remainingKcal).toLocaleString('vi-VN')}
                   </span>
-                  <span className="mt-1 text-xs font-medium text-zinc-400">kcal</span>
+                  <span className="mt-1 text-[11px] font-medium text-slate-400">kcal</span>
                 </div>
               </div>
 
-              {/* 3 Macro Progress Pills */}
+              {/* 3 Luminous Glass Macro Capsules */}
               <div className="w-full flex-1 space-y-3">
                 {[
                   {
                     label: 'Đạm',
                     value: data.todayProteinG,
                     target: macroTargets.pTarget,
-                    color: '#10B981',
+                    grad: 'linear-gradient(90deg, #10B981, #06B6D4)',
                   },
                   {
                     label: 'Tinh bột',
                     value: data.todayCarbsG,
                     target: macroTargets.cTarget,
-                    color: '#F59E0B',
+                    grad: 'linear-gradient(90deg, #F59E0B, #F97316)',
                   },
                   {
                     label: 'Béo',
                     value: data.todayFatG,
                     target: macroTargets.fTarget,
-                    color: '#F43F5E',
+                    grad: 'linear-gradient(90deg, #F43F5E, #EC4899)',
                   },
                 ].map((m) => {
                   const pct = Math.min(100, Math.round((m.value / Math.max(1, m.target)) * 100));
                   return (
-                    <div
-                      key={m.label}
-                      className={`rounded-2xl px-3.5 py-2.5 ${
-                        darkMode ? 'bg-white/[0.04]' : 'bg-[#F5F5F7]'
-                      }`}
-                    >
+                    <div key={m.label} className="glass-card-inner px-4 py-2.5">
                       <div className="mb-1.5 flex items-baseline justify-between text-xs">
-                        <span className="font-medium text-zinc-400">{m.label}</span>
-                        <span className="font-semibold tabular-nums">
+                        <span className="font-semibold text-slate-500 dark:text-slate-400">
+                          {m.label}
+                        </span>
+                        <span className="font-bold tabular-nums">
                           {m.value}g{' '}
-                          <span className="font-normal text-zinc-500">/ {m.target}g</span>
+                          <span className="font-normal text-slate-400">/ {m.target}g</span>
                         </span>
                       </div>
-                      <div
-                        className={`h-1.5 w-full overflow-hidden rounded-full ${
-                          darkMode ? 'bg-white/[0.08]' : 'bg-black/[0.08]'
-                        }`}
-                      >
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/10">
                         <div
                           className="h-full rounded-full transition-all duration-500"
-                          style={{ width: `${pct}%`, backgroundColor: m.color }}
+                          style={{ width: `${pct}%`, background: m.grad }}
                         />
                       </div>
                     </div>
@@ -1052,33 +1053,36 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
               </div>
             </div>
 
-            {/* Subtle Nạp • Đốt • Bù Strip */}
-            <div className="flex items-center justify-between border-t border-white/[0.06] pt-4 text-xs">
-              <div className="flex items-center gap-4 sm:gap-6">
-                <div>
-                  <span className="text-zinc-400">Nạp </span>
-                  <strong className="tabular-nums font-semibold">
-                    {intakeKcal.toLocaleString('vi-VN')}
-                  </strong>
+            {/* Clean Glass Footer Strip */}
+            <div className="glass-card-inner grid grid-cols-3 divide-x divide-slate-900/10 py-2.5 text-center text-xs dark:divide-white/10">
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Nạp
                 </div>
-                <div>
-                  <span className="text-zinc-400">Đốt </span>
-                  <strong className="tabular-nums font-semibold text-emerald-500">
-                    +{burnKcal.toLocaleString('vi-VN')}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-zinc-400">Bù </span>
-                  <strong
-                    className={`tabular-nums font-semibold ${
-                      rolloverDeduction > 0 ? 'text-rose-500' : 'text-zinc-400'
-                    }`}
-                  >
-                    {rolloverDeduction > 0 ? `-${rolloverDeduction.toLocaleString('vi-VN')}` : '0'}
-                  </strong>
+                <div className="mt-0.5 text-sm font-bold tabular-nums">
+                  {intakeKcal.toLocaleString('vi-VN')}
                 </div>
               </div>
-              <span className="text-[11px] text-zinc-500">kcal</span>
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Đốt
+                </div>
+                <div className="mt-0.5 text-sm font-bold tabular-nums text-emerald-500">
+                  +{burnKcal.toLocaleString('vi-VN')}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Bù hôm qua
+                </div>
+                <div
+                  className={`mt-0.5 text-sm font-bold tabular-nums ${
+                    rolloverDeduction > 0 ? 'text-rose-500' : 'text-slate-400'
+                  }`}
+                >
+                  {rolloverDeduction > 0 ? `-${rolloverDeduction.toLocaleString('vi-VN')}` : '0'}
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1269,7 +1273,7 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                   type="button"
                   onClick={() => void handleAddWater(250)}
                   disabled={busyAction === 'water'}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-600 active:scale-95 disabled:opacity-50"
+                  className="btn-luminous inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-50"
                 >
                   <Droplets className="h-3.5 w-3.5" />
                   +250ml
@@ -1285,10 +1289,10 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                     aria-label="Thêm 250ml nước"
                     className={`h-3 rounded-full transition-all duration-300 ${
                       idx < filledWaterSegments
-                        ? 'bg-emerald-500'
+                        ? 'bg-gradient-to-r from-sky-400 to-emerald-400 shadow-[0_0_12px_rgba(56,189,248,0.45)]'
                         : darkMode
                           ? 'bg-white/[0.08] hover:bg-white/15'
-                          : 'bg-black/[0.06] hover:bg-black/10'
+                          : 'bg-slate-900/[0.07] hover:bg-slate-900/12'
                     }`}
                   />
                 ))}
@@ -1567,19 +1571,13 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
         </section>
       </main>
 
-      {/* FLOATING APPLE GLASS DOCK */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-        <div
-          className={`pointer-events-auto flex items-center gap-2 rounded-full border p-1.5 shadow-2xl backdrop-blur-2xl ${
-            darkMode
-              ? 'border-white/[0.12] bg-[#141416]/85 shadow-black/70'
-              : 'border-black/[0.06] bg-white/90 shadow-black/10'
-          }`}
-        >
+      {/* FLOATING VISIONOS LIQUID GLASS DOCK */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-[calc(1.1rem+env(safe-area-inset-bottom))]">
+        <div className="glass-dock pointer-events-auto flex items-center gap-2 rounded-full p-1.5">
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 rounded-full bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-600 active:scale-95"
+            className="btn-luminous inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold"
           >
             <Camera className="h-4 w-4" />
             Quét món AI
@@ -1594,11 +1592,7 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
               setManualF('');
               setManualModal('intake');
             }}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-semibold transition active:scale-95 ${
-              darkMode
-                ? 'bg-white/[0.08] text-white hover:bg-white/[0.14]'
-                : 'bg-[#F5F5F7] text-zinc-900 hover:bg-zinc-200/80'
-            }`}
+            className="glass-pill inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-semibold transition hover:scale-[1.02] active:scale-95"
           >
             <Plus className="h-4 w-4" />
             Nhập tay

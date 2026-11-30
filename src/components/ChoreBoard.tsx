@@ -326,59 +326,100 @@ export function ChoreBoard({
 
   return (
     <div className="space-y-4">
-      {/* Ultra-compact Status Strip (Mobile shows Wallet; Desktop hides duplicate Wallet already in Sidebar) */}
+      {/* VisionOS Liquid Glass Hero Status Card */}
       {(weeklyFundConfig.enabled ||
         (featureFlags.recurring_tasks && recurringSummary.total > 0) ||
         sharedPartyFund.show_banner) && (
         <div
-          className={`bg-white dark:bg-[#141416] border border-black/[0.05] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.04)] rounded-3xl px-4 py-3 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs tabular-nums ${
+          className={`glass-card px-5 py-4 flex-wrap items-center justify-between gap-4 text-xs tabular-nums ${
             (featureFlags.recurring_tasks && recurringSummary.total > 0) || sharedPartyFund.show_banner
               ? 'flex'
               : 'flex md:hidden'
           }`}
         >
-          {weeklyFundConfig.enabled && (
-            <button
-              type="button"
-              onClick={() => {
-                haptic(10);
-                onOpenWallet();
-              }}
-              className="md:hidden inline-flex items-center gap-1.5 text-left hover:opacity-80 active:opacity-70 transition"
-            >
-              <Wallet className="w-3.5 h-3.5 text-[#059669] shrink-0" />
-              <span className="text-[#6B7280] dark:text-[#94A3B8]">Ví:</span>
-              <span className="font-bold text-[#111827] dark:text-[#F8FAFC]">
-                {me.current_balance.toLocaleString('vi-VN')}đ
-              </span>
-              {myBonusTotal > 0 && (
-                <span className="text-[11px] font-semibold text-[#059669] dark:text-[#34D399]">
-                  (+{myBonusTotal.toLocaleString('vi-VN')}đ)
-                </span>
-              )}
-              <ChevronRight className="w-3.5 h-3.5 text-[#9CA3AF]" />
-            </button>
-          )}
-
           {featureFlags.recurring_tasks && recurringSummary.total > 0 && (
-            <div className="inline-flex items-center gap-1.5 text-[#6B7280] dark:text-[#94A3B8]">
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#059669] shrink-0" />
-              <span>Tiến độ hôm nay:</span>
-              <span className="font-bold text-[#111827] dark:text-[#F8FAFC]">
-                {recurringSummary.done}/{recurringSummary.total}
-              </span>
+            <div className="flex items-center gap-3.5">
+              <div className="relative h-12 w-12 shrink-0">
+                <svg viewBox="0 0 48 48" className="h-full w-full -rotate-90">
+                  <defs>
+                    <linearGradient id="choreRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#10B981" />
+                      <stop offset="100%" stopColor="#06B6D4" />
+                    </linearGradient>
+                  </defs>
+                  <circle
+                    cx="24"
+                    cy="24"
+                    r="19"
+                    fill="none"
+                    stroke="currentColor"
+                    className="text-slate-900/10 dark:text-white/10"
+                    strokeWidth="4.5"
+                  />
+                  <circle
+                    cx="24"
+                    cy="24"
+                    r="19"
+                    fill="none"
+                    stroke="url(#choreRingGrad)"
+                    strokeWidth="4.5"
+                    strokeLinecap="round"
+                    strokeDasharray={`${
+                      2 * Math.PI * 19 * (recurringSummary.done / Math.max(1, recurringSummary.total))
+                    } ${2 * Math.PI * 19}`}
+                  />
+                </svg>
+                <span className="absolute inset-0 flex items-center justify-center text-[11px] font-extrabold tabular-nums">
+                  {Math.round((recurringSummary.done / Math.max(1, recurringSummary.total)) * 100)}%
+                </span>
+              </div>
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Tiến độ hôm nay
+                </div>
+                <div className="mt-0.5 text-lg font-extrabold tracking-tight tabular-nums">
+                  {recurringSummary.done}
+                  <span className="text-sm font-medium text-slate-400">
+                    /{recurringSummary.total} việc
+                  </span>
+                </div>
+              </div>
             </div>
           )}
 
-          {sharedPartyFund.show_banner && (
-            <div className="inline-flex items-center gap-1.5 text-[#B45309] dark:text-[#FCD34D]">
-              <PartyPopper className="w-3.5 h-3.5 shrink-0" />
-              <span>Quỹ chung:</span>
-              <span className="font-bold text-[#111827] dark:text-[#F8FAFC]">
-                {sharedPartyFund.balance.toLocaleString('vi-VN')}đ
-              </span>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {weeklyFundConfig.enabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptic(10);
+                  onOpenWallet();
+                }}
+                className="glass-pill md:hidden inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-left transition active:scale-95"
+              >
+                <Wallet className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <span className="font-bold">
+                  {me.current_balance.toLocaleString('vi-VN')}đ
+                </span>
+                {myBonusTotal > 0 && (
+                  <span className="text-[11px] font-semibold text-emerald-500">
+                    (+{myBonusTotal.toLocaleString('vi-VN')}đ)
+                  </span>
+                )}
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+              </button>
+            )}
+
+            {sharedPartyFund.show_banner && (
+              <div className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-amber-500">
+                <PartyPopper className="w-3.5 h-3.5 shrink-0" />
+                <span className="text-slate-500 dark:text-slate-400">Quỹ chung:</span>
+                <span className="font-bold text-slate-900 dark:text-white">
+                  {sharedPartyFund.balance.toLocaleString('vi-VN')}đ
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -439,7 +480,7 @@ export function ChoreBoard({
             </h2>
           </div>
 
-          <div className="bg-white dark:bg-[#141416] border border-black/[0.05] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.04)] rounded-3xl divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden">
+          <div className="glass-card divide-y divide-slate-900/[0.06] dark:divide-white/[0.08] overflow-hidden">
             {visibleAssignments.map((a) => {
               const linkedChore = choreById.get(a.chore_id);
               const isMissed = a.cycle_status === 'missed';
@@ -735,7 +776,7 @@ export function ChoreBoard({
             </p>
           </div>
         ) : (
-          <div className="bg-white dark:bg-[#141416] border border-black/[0.05] dark:border-white/[0.08] shadow-[0_2px_12px_rgba(0,0,0,0.04)] rounded-3xl divide-y divide-black/[0.05] dark:divide-white/[0.06] overflow-hidden">
+          <div className="glass-card divide-y divide-slate-900/[0.06] dark:divide-white/[0.08] overflow-hidden">
             {filteredChores.map((chore) => {
               const latest = latestLogByChore.get(chore.id);
               const cooldownMs = Math.max(0, chore.cooldown_minutes) * 60_000;

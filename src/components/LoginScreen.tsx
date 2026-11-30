@@ -51,14 +51,14 @@ export function LoginScreen({ onSuccess, darkMode, onToggleDark }: LoginScreenPr
   }
 
   return (
-    <div className="min-h-screen w-full flex flex-col justify-between px-5 py-6 md:px-10 md:py-8 bg-[#F8F9FA] dark:bg-[#0F172A]">
+    <div className="vision-canvas min-h-screen w-full flex flex-col justify-between px-5 py-6 md:px-10 md:py-8 text-slate-900 dark:text-white">
       <div className="max-w-5xl w-full mx-auto flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-[#059669] text-white flex items-center justify-center shadow-sm">
-            <CheckSquare className="w-5 h-5" strokeWidth={2} />
+          <div className="btn-luminous w-10 h-10 rounded-2xl flex items-center justify-center">
+            <CheckSquare className="w-5 h-5" strokeWidth={2.2} />
           </div>
           <div>
-            <p className="text-sm font-bold text-[#111827] dark:text-[#F8FAFC] leading-tight">
+            <p className="text-sm font-extrabold tracking-tight leading-tight">
               trackingwork
             </p>
           </div>
@@ -68,22 +68,25 @@ export function LoginScreen({ onSuccess, darkMode, onToggleDark }: LoginScreenPr
           type="button"
           onClick={onToggleDark}
           aria-label="Đổi giao diện sáng tối"
-          className="w-11 h-11 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-white dark:bg-[#1E293B] flex items-center justify-center text-[#6B7280] dark:text-[#CBD5E1] active:scale-95 transition"
+          className="glass-pill w-11 h-11 rounded-full flex items-center justify-center active:scale-95 transition"
         >
-          {darkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+          {darkMode ? <Sun className="w-5 h-5 text-amber-300" /> : <Moon className="w-5 h-5 text-indigo-600" />}
         </button>
       </div>
 
       <div className="my-auto py-8 w-full max-w-md mx-auto">
-        <div className="mb-6 md:text-center">
-          <h1 className="text-2xl font-bold tracking-tight text-[#111827] dark:text-[#F8FAFC]">
+        <div className="mb-6 text-center">
+          <h1 className="text-3xl font-extrabold tracking-[-0.03em]">
             Đăng nhập
           </h1>
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+            Không gian Việc nhà &amp; Sức khỏe riêng tư
+          </p>
         </div>
 
         <form
           onSubmit={handleSubmit}
-          className="bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl p-5 md:p-6 space-y-4 shadow-sm"
+          className="glass-card p-6 md:p-7 space-y-4"
         >
           <div>
             <label
@@ -162,9 +165,9 @@ export function LoginScreen({ onSuccess, darkMode, onToggleDark }: LoginScreenPr
           <button
             type="submit"
             disabled={loading}
-            className="w-full h-12 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-60 text-white font-semibold text-base transition active:scale-[0.99]"
+            className="btn-luminous w-full h-12 rounded-2xl disabled:opacity-60 font-semibold text-base"
           >
-            {loading ? 'Đang xác thực...' : 'Vào bảng việc nhà'}
+            {loading ? 'Đang xác thực...' : 'Tiếp tục'}
           </button>
         </form>
       </div>

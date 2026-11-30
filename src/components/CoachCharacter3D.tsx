@@ -835,24 +835,21 @@ export default function CoachCharacter3D({
 
   return (
     <div
-      className={`relative flex flex-col justify-between overflow-hidden rounded-3xl border transition-colors ${
-        darkMode
-          ? 'border-white/[0.08] bg-[#141416]'
-          : 'border-black/[0.05] bg-white shadow-[0_2px_12px_rgba(0,0,0,0.04)]'
-      } ${compact ? 'h-[256px] p-4' : 'h-full min-h-[320px] p-5'}`}
+      className={`glass-card relative flex flex-col justify-between overflow-hidden ${
+        compact ? 'h-[256px] p-4' : 'h-full min-h-[340px] p-5'
+      }`}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
     >
-      {/* Top minimal status dot + audio controls */}
+      {/* Top VisionOS glass status + audio controls */}
       <div className="relative z-10 flex items-center justify-between gap-2">
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
-            darkMode ? 'bg-white/[0.06] text-zinc-300' : 'bg-[#F5F5F7] text-zinc-700'
-          }`}
-        >
+        <span className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold">
           <span
-            className={`h-2 w-2 rounded-full ${isSpeaking ? 'animate-ping' : ''}`}
-            style={{ backgroundColor: meta.dotColor }}
+            className={`h-2 w-2 rounded-full shadow-sm ${isSpeaking ? 'animate-ping' : ''}`}
+            style={{
+              backgroundColor: meta.dotColor,
+              boxShadow: `0 0 10px ${meta.dotColor}`,
+            }}
           />
           {meta.label}
         </span>
@@ -862,11 +859,7 @@ export default function CoachCharacter3D({
             type="button"
             onClick={handleToggleMute}
             aria-label={muted ? 'Bật tiếng Coach' : 'Tắt tiếng Coach'}
-            className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
-              darkMode
-                ? 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
-                : 'bg-[#F5F5F7] text-zinc-600 hover:bg-zinc-200/80'
-            }`}
+            className="glass-pill flex h-8 w-8 items-center justify-center rounded-full transition hover:scale-105 active:scale-95"
           >
             {muted ? <VolumeX className="h-3.5 w-3.5 text-rose-500" /> : <Volume2 className="h-3.5 w-3.5" />}
           </button>
@@ -875,12 +868,10 @@ export default function CoachCharacter3D({
             type="button"
             onClick={handleTriggerSpeak}
             disabled={muted}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition active:scale-95 disabled:opacity-40 ${
+            className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition active:scale-95 disabled:opacity-40 ${
               isSpeaking
-                ? 'bg-emerald-500 text-white'
-                : darkMode
-                  ? 'bg-white text-black hover:bg-zinc-200'
-                  : 'bg-zinc-900 text-white hover:bg-zinc-800'
+                ? 'btn-luminous'
+                : 'glass-pill hover:scale-105'
             }`}
           >
             {isLoadingVoice ? (
@@ -893,19 +884,21 @@ export default function CoachCharacter3D({
         </div>
       </div>
 
-      {/* Clean Studio-Lit 3D Pedestal */}
+      {/* Volumetric Studio-Lit Spatial Pedestal */}
       <div
         onClick={handleTriggerSpeak}
         className={`relative w-full flex-1 cursor-pointer select-none ${
-          compact ? 'min-h-[145px]' : 'min-h-[190px]'
+          compact ? 'min-h-[145px]' : 'min-h-[205px]'
         }`}
         title="Chạm để nghe Coach nhắc nhở"
       >
         <div
-          className={`pointer-events-none absolute inset-x-10 bottom-3 h-7 rounded-full blur-xl ${
-            darkMode ? 'bg-white/[0.06]' : 'bg-black/[0.06]'
-          }`}
+          className="pointer-events-none absolute inset-x-8 top-4 bottom-6 rounded-full opacity-30 blur-3xl transition-colors duration-700"
+          style={{
+            background: `radial-gradient(circle, ${meta.rimColor} 0%, transparent 72%)`,
+          }}
         />
+        <div className="pointer-events-none absolute inset-x-12 bottom-2 h-6 rounded-full bg-cyan-400/15 blur-xl" />
 
         <CanvasErrorBoundary
           resetKey={activeGlbUrl || 'default'}
@@ -917,9 +910,9 @@ export default function CoachCharacter3D({
             camera={{ position: [0, 0.15, 2.95], fov: 36 }}
             gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
           >
-            <ambientLight intensity={0.8} />
-            <directionalLight position={[2.5, 4, 3]} intensity={1.35} castShadow />
-            <directionalLight position={[-2.5, 2, -2]} intensity={0.75} color={meta.rimColor} />
+            <ambientLight intensity={0.85} />
+            <directionalLight position={[2.5, 4, 3]} intensity={1.4} castShadow />
+            <directionalLight position={[-2.5, 2, -2]} intensity={0.85} color={meta.rimColor} />
             <Suspense
               fallback={
                 <SculptedTrainerMesh
@@ -947,19 +940,13 @@ export default function CoachCharacter3D({
                 />
               )}
             </Suspense>
-            <ContactShadows position={[0, -0.95, 0]} opacity={0.32} scale={3.0} blur={2.4} />
+            <ContactShadows position={[0, -0.95, 0]} opacity={0.35} scale={3.0} blur={2.4} />
           </Canvas>
         </CanvasErrorBoundary>
       </div>
 
-      {/* Floating Glass Speech Bubble */}
-      <div
-        className={`relative z-10 rounded-2xl border px-3.5 py-2.5 text-xs leading-relaxed backdrop-blur-md ${
-          darkMode
-            ? 'border-white/[0.08] bg-white/[0.04] text-zinc-200'
-            : 'border-black/[0.05] bg-[#F5F5F7]/90 text-zinc-700'
-        }`}
-      >
+      {/* Floating VisionOS Liquid Glass Speech Bubble */}
+      <div className="glass-card-inner relative z-10 px-4 py-2.5 text-xs leading-relaxed">
         <p className="line-clamp-2 font-medium">&ldquo;{currentEntry?.text}&rdquo;</p>
         {voiceError && (
           <p className="mt-1 text-[11px] font-medium text-rose-500">{voiceError}</p>
