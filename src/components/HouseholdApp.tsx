@@ -505,328 +505,188 @@ export function HouseholdApp({
   const canAwardBonus = (isAdmin || isDelegatedAssigner) && bonusRewardConfig.enabled;
   const maxDelegatedCap = isAdmin ? null : bonusRewardConfig.max_delegated_bonus;
 
+  const navItems = (
+    [
+      { key: 'chores' as const, label: 'Việc nhà', short: 'Việc', icon: CheckSquare, show: true },
+      { key: 'history' as const, label: 'Lịch sử', short: 'Lịch sử', icon: History, show: true },
+      { key: 'audit' as const, label: 'Minh bạch', short: 'Minh bạch', icon: Lock, show: true },
+      { key: 'stats' as const, label: 'Thống kê', short: 'Thống kê', icon: BarChart3, show: showStatsTab },
+      {
+        key: 'assign' as const,
+        label: 'Giao việc',
+        short: 'Giao',
+        icon: ClipboardList,
+        show: isDelegatedAssigner,
+      },
+      { key: 'admin' as const, label: 'Quản trị', short: 'Quản trị', icon: Shield, show: isAdmin },
+    ]
+  ).filter((item) => item.show);
+
   return (
     <div
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
-      className="vision-canvas min-h-screen w-full text-slate-900 dark:text-white"
+      className="vision-canvas min-h-screen w-full text-slate-900 dark:text-white transition-colors duration-300"
     >
-      <div className="max-w-7xl mx-auto md:flex min-h-screen">
-        {/* Desktop & iPad Left VisionOS Glass Sidebar (>= 768px) */}
-        <aside className="hidden md:flex md:flex-col md:w-[236px] shrink-0 sticky top-0 h-screen border-r border-white/60 dark:border-white/[0.1] bg-white/60 dark:bg-black/35 backdrop-blur-2xl px-4 py-5 justify-between">
-          <div className="space-y-5">
-            {/* Brand Logo */}
-            <div className="flex items-center gap-2.5 px-1.5">
-              <div className="btn-luminous w-9 h-9 rounded-2xl flex items-center justify-center shrink-0">
-                <CheckSquare className="w-4 h-4" strokeWidth={2.4} />
-              </div>
-              <p className="text-sm font-extrabold tracking-tight truncate">trackingwork</p>
-            </div>
+      {/* UNIFIED VISIONOS FLOATING TOP GLASS BAR (MATCHES /health PIXEL-FOR-PIXEL) */}
+      <header
+        className="glass-bar sticky top-0 z-40"
+        style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}
+      >
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 pb-3 sm:px-6">
+          {/* Left: Luminous Segmented Hub Switcher (Việc nhà | Sức khỏe) */}
+          <div className="glass-pill inline-flex shrink-0 items-center rounded-full p-1 text-xs font-semibold">
+            <span className="btn-luminous rounded-full px-3.5 py-1.5">
+              Việc nhà
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                haptic(10);
+                router.push('/health');
+              }}
+              className="rounded-full px-3.5 py-1.5 text-slate-600 transition hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+            >
+              Sức khỏe
+            </button>
+          </div>
 
-            {/* Profile Badge (Custom Avatar + Short Name) */}
-            <div className="glass-card-inner p-2.5 flex items-center gap-2.5">
-              <MemberAvatar
-                name={data.me.display_name}
-                avatarUrl={data.me.avatar_url}
-                size="md"
-              />
-              <div className="min-w-0 flex-1 flex items-center justify-between gap-1.5">
-                <p className="text-xs font-bold truncate">{data.me.display_name}</p>
-                {isAdmin && (
-                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#ECFDF5] dark:bg-[#064E3B] text-[#059669] dark:text-[#34D399] shrink-0">
-                    Admin
-                  </span>
-                )}
-                {isDelegatedAssigner && (
-                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#FFFBEB] dark:bg-[#451A03] text-[#D97706] shrink-0">
-                    Giao việc
-                  </span>
-                )}
-              </div>
-            </div>
+          {/* Center (Desktop): Sleek VisionOS Segmented Tab Bar */}
+          <nav
+            aria-label="Điều hướng chính"
+            className="glass-pill hidden md:inline-flex items-center gap-0.5 rounded-full p-1"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    haptic(10);
+                    setTab(item.key);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? 'bg-slate-900 text-white shadow-sm dark:bg-white dark:text-slate-950'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
 
-            {/* Live Weekly Fund Card in Sidebar */}
-            {data.weeklyFundConfig.enabled && (
-              <button
-                type="button"
-                onClick={() => setWalletOpen(true)}
-                className="w-full text-left rounded-xl bg-[#ECFDF5]/60 dark:bg-[#064E3B]/30 border border-[#A7F3D0] dark:border-[#047857] px-3 py-2.5 flex items-center justify-between hover:border-[#059669] transition"
-              >
-                <span className="flex items-center gap-1.5 text-xs font-semibold text-[#047857] dark:text-[#6EE7B7]">
-                  <Wallet className="w-3.5 h-3.5" />
-                  Ví quỹ
-                </span>
-                <span className="text-xs font-bold text-[#065F46] dark:text-[#A7F3D0] tabular-nums">
-                  {data.me.current_balance.toLocaleString('vi-VN')}đ
-                </span>
-              </button>
+          {/* Right: Compact Glass Utility Pills */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {isValidating && (
+              <RefreshCw className="hidden sm:block h-3.5 w-3.5 animate-spin text-emerald-500 mr-0.5" />
             )}
 
-            {/* Navigation Links */}
-            <nav aria-label="Điều hướng chính" className="space-y-1">
-              {(
-                [
-                  { key: 'chores', label: 'Việc nhà', icon: CheckSquare, show: true },
-                  { key: 'history', label: 'Lịch sử', icon: History, show: true },
-                  { key: 'audit', label: 'Minh bạch', icon: Lock, show: true },
-                  { key: 'stats', label: 'Thống kê', icon: BarChart3, show: showStatsTab },
-                  {
-                    key: 'assign',
-                    label: 'Giao việc',
-                    icon: ClipboardList,
-                    show: isDelegatedAssigner,
-                  },
-                  { key: 'admin', label: 'Quản trị', icon: Shield, show: isAdmin },
-                ] as const
-              )
-                .filter((item) => item.show)
-                .map((item) => {
-                  const Icon = item.icon;
-                  const active = tab === item.key;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => setTab(item.key)}
-                      className={`w-full h-10 px-3 rounded-xl text-sm font-semibold flex items-center gap-2.5 transition ${
-                        active
-                          ? 'bg-[#ECFDF5] dark:bg-[#064E3B] text-[#059669] dark:text-[#34D399]'
-                          : 'text-[#6B7280] dark:text-[#94A3B8] hover:bg-[#F3F4F6] dark:hover:bg-[#0F172A]'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  );
-                })}
-
-              <button
-                type="button"
-                onClick={() => {
-                  haptic(10);
-                  router.push('/health');
-                }}
-                className="w-full h-10 px-3 rounded-xl text-sm font-semibold flex items-center justify-between text-[#0284C7] dark:text-[#38BDF8] hover:bg-[#F0F9FF] dark:hover:bg-[#0C4A6E]/30 transition"
-              >
-                <span className="inline-flex items-center gap-2.5 truncate">
-                  <Scale className="w-4 h-4 shrink-0" />
-                  <span className="truncate">Cân nặng</span>
+            <button
+              type="button"
+              onClick={() => {
+                haptic(10);
+                setNotifOpen(true);
+              }}
+              aria-label="Thông báo"
+              className="glass-pill relative flex h-9 w-9 items-center justify-center rounded-full transition hover:scale-105 active:scale-95"
+            >
+              <Bell className="h-4 w-4" />
+              {unreadNotifs > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white tabular-nums shadow-sm">
+                  {unreadNotifs > 9 ? '9+' : unreadNotifs}
                 </span>
-                <Lock className="w-3 h-3 shrink-0 opacity-75" />
-              </button>
-            </nav>
-          </div>
+              )}
+            </button>
 
-          {/* Sidebar Compact Icon-Only Footer Actions */}
-          <div className="pt-3 border-t border-[#E5E7EB] dark:border-[#334155]">
-            <div className="grid grid-cols-4 gap-1.5">
-              <button
-                type="button"
-                onClick={() => setNotifOpen(true)}
-                aria-label="Thông báo"
-                title="Thông báo"
-                className="relative h-10 rounded-xl border border-[#E5E7EB] dark:border-[#334155] flex items-center justify-center text-[#6B7280] dark:text-[#CBD5E1] hover:bg-[#F3F4F6] dark:hover:bg-[#0F172A]"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadNotifs > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-bold flex items-center justify-center">
-                    {unreadNotifs > 9 ? '9+' : unreadNotifs}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void mutate();
-                  void syncOfflineQueue();
-                }}
-                aria-label="Làm mới"
-                title="Làm mới"
-                className="h-10 rounded-xl border border-[#E5E7EB] dark:border-[#334155] flex items-center justify-center text-[#6B7280] dark:text-[#CBD5E1] hover:bg-[#F3F4F6] dark:hover:bg-[#0F172A]"
-              >
-                <RefreshCw className={`w-4 h-4 ${isValidating ? 'animate-spin text-[#059669]' : ''}`} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setDarkMode((d) => !d)}
-                aria-label="Giao diện"
-                title="Đổi giao diện Sáng/Tối"
-                className="h-10 rounded-xl border border-[#E5E7EB] dark:border-[#334155] flex items-center justify-center text-[#6B7280] dark:text-[#CBD5E1] hover:bg-[#F3F4F6] dark:hover:bg-[#0F172A]"
-              >
-                {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={handleLogout}
-                aria-label="Đăng xuất"
-                title="Đăng xuất"
-                className="h-10 rounded-xl border border-[#E5E7EB] dark:border-[#334155] flex items-center justify-center text-[#6B7280] dark:text-[#CBD5E1] hover:text-[#DC2626] hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </aside>
+            <button
+              type="button"
+              onClick={() => setDarkMode((d) => !d)}
+              aria-label="Đổi giao diện sáng tối"
+              className="glass-pill flex h-9 w-9 items-center justify-center rounded-full transition hover:scale-105 active:scale-95"
+            >
+              {darkMode ? (
+                <Sun className="h-4 w-4 text-amber-300" />
+              ) : (
+                <Moon className="h-4 w-4 text-indigo-600" />
+              )}
+            </button>
 
-        {/* Main Content Area (Mobile Full-Width / Tablet & Desktop Remaining Space) */}
-        <div className="flex-1 min-w-0 flex flex-col">
-          {/* Mobile Compact Sticky Header (< 768px) — VisionOS Liquid Glass + Safe Area */}
-          <header className="glass-bar md:hidden sticky top-0 z-50 px-4 pt-[calc(env(safe-area-inset-top,16px)+12px)] pb-3 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => {
                 haptic(10);
                 setWalletOpen(true);
               }}
-              className="min-w-0 flex items-center gap-2.5 min-h-[44px] text-left active:opacity-80"
+              aria-label="Ví & Hồ sơ"
+              className="glass-pill hidden sm:inline-flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-xs font-semibold transition hover:scale-[1.02] active:scale-95"
             >
               <MemberAvatar
                 name={data.me.display_name}
                 avatarUrl={data.me.avatar_url}
-                size="lg"
+                size="sm"
               />
-              <div className="min-w-0">
-                <h1 className="text-sm font-bold text-[#111827] dark:text-[#F8FAFC] truncate leading-tight">
-                  {pageTitle}
-                </h1>
-                <p className="text-[11px] text-[#059669] dark:text-[#34D399] font-semibold truncate">
-                  {data.me.display_name}
-                  {isDelegatedAssigner ? ' • Giao việc' : ''}
-                </p>
-              </div>
+              <span className="max-w-[80px] truncate">{data.me.display_name}</span>
             </button>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  haptic(10);
-                  router.push('/health');
-                }}
-                aria-label="Cân nặng"
-                title="Cân nặng"
-                className="w-11 h-11 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-[#F0F9FF] dark:bg-[#0C4A6E]/50 flex items-center justify-center text-[#0284C7] dark:text-[#38BDF8] active:scale-95 transition"
-              >
-                <Scale className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  haptic(10);
-                  setNotifOpen(true);
-                }}
-                aria-label="Thông báo"
-                className="relative w-11 h-11 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-[#F8F9FA] dark:bg-[#1E293B] flex items-center justify-center text-[#374151] dark:text-[#CBD5E1] active:scale-95 transition"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadNotifs > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-[#DC2626] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                    {unreadNotifs > 9 ? '9+' : unreadNotifs}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setDarkMode((d) => !d)}
-                aria-label="Đổi giao diện sáng tối"
-                className="w-11 h-11 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-[#F8F9FA] dark:bg-[#1E293B] flex items-center justify-center text-[#374151] dark:text-[#CBD5E1] active:scale-95 transition"
-              >
-                {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  haptic(10);
-                  setTab(isAdmin ? 'admin' : 'audit');
-                }}
-                aria-label={isAdmin ? 'Quản trị Admin' : 'Nhật ký Minh bạch'}
-                className={`w-11 h-11 rounded-xl border flex items-center justify-center active:scale-95 transition ${
-                  tab === 'admin' || tab === 'audit'
-                    ? 'border-[#059669] bg-[#ECFDF5] dark:bg-[#064E3B] text-[#059669]'
-                    : 'border-[#E5E7EB] dark:border-[#334155] bg-[#F8F9FA] dark:bg-[#1E293B] text-[#374151] dark:text-[#CBD5E1]'
-                }`}
-              >
-                {isAdmin ? <Shield className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={handleLogout}
-                aria-label="Đăng xuất"
-                className="w-11 h-11 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-[#F8F9FA] dark:bg-[#1E293B] flex items-center justify-center text-[#374151] dark:text-[#CBD5E1] active:scale-95 transition"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          </header>
-
-          {/* Desktop & iPad Top Title Strip (>= 768px) */}
-          <header className="glass-bar hidden md:flex items-center justify-between px-6 py-3.5 sticky top-0 z-40">
-            <h1 className="text-lg font-bold tracking-tight">{pageTitle}</h1>
-            <div className="flex items-center gap-3">
-              {isValidating && (
-                <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-500" />
-              )}
-              <div className="glass-pill inline-flex items-center rounded-full p-1 text-xs font-semibold">
-                <span className="btn-luminous rounded-full px-3.5 py-1">
-                  Việc nhà
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptic(10);
-                    router.push('/health');
-                  }}
-                  className="rounded-full px-3.5 py-1 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition"
-                >
-                  Sức khỏe
-                </button>
-              </div>
-            </div>
-          </header>
-
-          {pullDist > 12 && (
-            <div
-              style={{ height: `${pullDist}px` }}
-              className="md:hidden flex items-center justify-center text-xs font-medium text-[#059669] overflow-hidden"
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Đăng xuất"
+              title="Đăng xuất"
+              className="glass-pill flex h-9 w-9 items-center justify-center rounded-full text-slate-500 transition hover:text-rose-500 active:scale-95 dark:text-slate-300"
             >
-              {pullDist >= 56 ? 'Thả tay để làm mới...' : 'Kéo xuống để làm mới'}
-            </div>
-          )}
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </header>
 
-          <InstallBanner />
-
-          {liveLockToast && (
-            <div className="mx-4 md:mx-6 mt-3 rounded-xl bg-[#111827] dark:bg-[#F8FAFC] text-white dark:text-[#0F172A] px-3.5 py-2 text-xs font-semibold shadow-sm">
-              {liveLockToast}
-            </div>
-          )}
-
-          {(offlineCount > 0 || offlineNotice) && (
-            <div className="mx-4 md:mx-6 mt-3 rounded-2xl bg-[#FFFBEB] dark:bg-[#451A03] border border-[#FDE68A] dark:border-[#92400E] px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 text-[#B45309] dark:text-[#FCD34D] font-medium">
-                <WifiOff className="w-4 h-4 shrink-0" />
-                <span>
-                  {offlineNotice || `Đang chờ mạng để đồng bộ ${offlineCount} ảnh xác thực`}
-                </span>
-              </div>
-              {offlineCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void syncOfflineQueue()}
-                  className="h-8 px-2.5 rounded-lg bg-[#D97706] text-white font-semibold shrink-0"
-                >
-                  Đồng bộ
-                </button>
-              )}
-            </div>
-          )}
-
-          <main
-            className={`flex-1 w-full mx-auto px-4 py-4 pb-24 md:px-6 md:py-5 md:pb-8 ${
-              tab === 'admin' ? 'max-w-6xl' : 'max-w-4xl'
-            }`}
+      {/* Main Content Area (Spacious Centered VisionOS Spatial Canvas) */}
+      <div className="mx-auto flex w-full max-w-5xl flex-col">
+        {pullDist > 12 && (
+          <div
+            style={{ height: `${pullDist}px` }}
+            className="md:hidden flex items-center justify-center text-xs font-semibold text-emerald-500 overflow-hidden"
           >
+            {pullDist >= 56 ? 'Thả tay để làm mới...' : 'Kéo xuống để làm mới'}
+          </div>
+        )}
+
+        <InstallBanner />
+
+        {liveLockToast && (
+          <div className="mx-4 sm:mx-6 mt-4 glass-pill rounded-2xl px-4 py-2.5 text-xs font-semibold">
+            {liveLockToast}
+          </div>
+        )}
+
+        {(offlineCount > 0 || offlineNotice) && (
+          <div className="mx-4 sm:mx-6 mt-4 glass-card border-amber-500/30 px-4 py-3 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-amber-500 font-semibold">
+              <WifiOff className="w-4 h-4 shrink-0" />
+              <span>
+                {offlineNotice || `Đang chờ mạng để đồng bộ ${offlineCount} ảnh xác thực`}
+              </span>
+            </div>
+            {offlineCount > 0 && (
+              <button
+                type="button"
+                onClick={() => void syncOfflineQueue()}
+                className="h-8 px-3 rounded-full bg-amber-500 text-white font-semibold shrink-0"
+              >
+                Đồng bộ
+              </button>
+            )}
+          </div>
+        )}
+
+        <main className="flex-1 w-full px-4 sm:px-6 pt-5 sm:pt-7 pb-32 md:pb-12">
             {tab === 'chores' && (
               <ChoreBoard
                 me={data.me}
@@ -932,89 +792,39 @@ export function HouseholdApp({
                 onAwardBonus={(t) => setBonusTarget(t)}
               />
             )}
-          </main>
-        </div>
+        </main>
       </div>
 
-      {/* Mobile Fixed Bottom Tab Navigation (< 768px) — VisionOS Frosted Glass */}
-      <nav
-        aria-label="Điều hướng di động"
-        className="glass-bar md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-white/60 dark:border-white/[0.12] px-1.5 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
-      >
-        <div className="flex items-center justify-around gap-0.5">
-          <button
-            type="button"
-            onClick={() => setTab('chores')}
-            className={`flex-1 h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition ${
-              tab === 'chores' ? 'text-[#059669]' : 'text-[#6B7280] dark:text-[#94A3B8]'
-            }`}
-          >
-            <CheckSquare className="w-5 h-5" strokeWidth={tab === 'chores' ? 2.25 : 1.75} />
-            Việc
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTab('history')}
-            className={`flex-1 h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition ${
-              tab === 'history' ? 'text-[#059669]' : 'text-[#6B7280] dark:text-[#94A3B8]'
-            }`}
-          >
-            <History className="w-5 h-5" strokeWidth={tab === 'history' ? 2.25 : 1.75} />
-            Lịch sử
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTab('audit')}
-            className={`flex-1 h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition ${
-              tab === 'audit' ? 'text-[#059669]' : 'text-[#6B7280] dark:text-[#94A3B8]'
-            }`}
-          >
-            <Lock className="w-5 h-5" strokeWidth={tab === 'audit' ? 2.25 : 1.75} />
-            Minh bạch
-          </button>
-
-          {showStatsTab && (
-            <button
-              type="button"
-              onClick={() => setTab('stats')}
-              className={`flex-1 h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition ${
-                tab === 'stats' ? 'text-[#059669]' : 'text-[#6B7280] dark:text-[#94A3B8]'
-              }`}
-            >
-              <BarChart3 className="w-5 h-5" strokeWidth={tab === 'stats' ? 2.25 : 1.75} />
-              Thống kê
-            </button>
-          )}
-
-          {isDelegatedAssigner && (
-            <button
-              type="button"
-              onClick={() => setTab('assign')}
-              className={`flex-1 h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition ${
-                tab === 'assign' ? 'text-[#059669]' : 'text-[#6B7280] dark:text-[#94A3B8]'
-              }`}
-            >
-              <ClipboardList className="w-5 h-5" strokeWidth={tab === 'assign' ? 2.25 : 1.75} />
-              Giao việc
-            </button>
-          )}
-
-          {isAdmin && (
-            <button
-              type="button"
-              onClick={() => setTab('admin')}
-              className={`flex-1 h-12 rounded-xl flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition ${
-                tab === 'admin' ? 'text-[#059669]' : 'text-[#6B7280] dark:text-[#94A3B8]'
-              }`}
-            >
-              <Shield className="w-5 h-5" strokeWidth={tab === 'admin' ? 2.25 : 1.75} />
-              Quản trị
-            </button>
-          )}
-        </div>
-      </nav>
+      {/* Mobile Floating VisionOS Glass Capsule Dock (< 768px) */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center px-3 pb-[calc(0.85rem+env(safe-area-inset-bottom))] md:hidden">
+        <nav
+          aria-label="Điều hướng di động"
+          className="glass-dock pointer-events-auto flex w-full max-w-md items-center justify-around gap-1 rounded-full p-1.5"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => {
+                  haptic(10);
+                  setTab(item.key);
+                }}
+                className={`flex-1 flex flex-col items-center justify-center gap-0.5 rounded-full py-2 text-[10px] font-semibold transition active:scale-95 ${
+                  active
+                    ? 'btn-luminous'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Icon className="h-4 w-4" strokeWidth={active ? 2.3 : 1.8} />
+                <span className="truncate">{item.short}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
       {/* Modals & Drawers */}
       <CameraCaptureSheet

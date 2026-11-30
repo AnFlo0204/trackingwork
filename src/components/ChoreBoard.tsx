@@ -324,104 +324,173 @@ export function ChoreBoard({
     (a) => a.cycle_status === 'pending' || a.cycle_status === 'missed',
   );
 
+  const progressPct =
+    recurringSummary.total > 0
+      ? Math.round((recurringSummary.done / recurringSummary.total) * 100)
+      : 0;
+  const heroRingR = 54;
+  const heroRingCirc = 2 * Math.PI * heroRingR;
+  const heroRingFilled = heroRingCirc * Math.max(0.02, progressPct / 100);
+  const remainingChoresCount = Math.max(0, recurringSummary.total - recurringSummary.done);
+  const inProgressCount = activeSessions.length;
+
   return (
-    <div className="space-y-4">
-      {/* VisionOS Liquid Glass Hero Status Card */}
-      {(weeklyFundConfig.enabled ||
-        (featureFlags.recurring_tasks && recurringSummary.total > 0) ||
-        sharedPartyFund.show_banner) && (
-        <div
-          className={`glass-card px-5 py-4 flex-wrap items-center justify-between gap-4 text-xs tabular-nums ${
-            (featureFlags.recurring_tasks && recurringSummary.total > 0) || sharedPartyFund.show_banner
-              ? 'flex'
-              : 'flex md:hidden'
-          }`}
-        >
-          {featureFlags.recurring_tasks && recurringSummary.total > 0 && (
-            <div className="flex items-center gap-3.5">
-              <div className="relative h-12 w-12 shrink-0">
-                <svg viewBox="0 0 48 48" className="h-full w-full -rotate-90">
-                  <defs>
-                    <linearGradient id="choreRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#10B981" />
-                      <stop offset="100%" stopColor="#06B6D4" />
-                    </linearGradient>
-                  </defs>
-                  <circle
-                    cx="24"
-                    cy="24"
-                    r="19"
-                    fill="none"
-                    stroke="currentColor"
-                    className="text-slate-900/10 dark:text-white/10"
-                    strokeWidth="4.5"
-                  />
-                  <circle
-                    cx="24"
-                    cy="24"
-                    r="19"
-                    fill="none"
-                    stroke="url(#choreRingGrad)"
-                    strokeWidth="4.5"
-                    strokeLinecap="round"
-                    strokeDasharray={`${
-                      2 * Math.PI * 19 * (recurringSummary.done / Math.max(1, recurringSummary.total))
-                    } ${2 * Math.PI * 19}`}
-                  />
-                </svg>
-                <span className="absolute inset-0 flex items-center justify-center text-[11px] font-extrabold tabular-nums">
-                  {Math.round((recurringSummary.done / Math.max(1, recurringSummary.total)) * 100)}%
+    <div className="space-y-6">
+      {/* TIER 1 — FLAGSHIP VISIONOS HERO BENTO ROW */}
+      <section className="grid grid-cols-1 gap-5 md:grid-cols-12">
+        {/* LEFT HERO: LUMINOUS PROGRESS RING & LIVE HOUSEHOLD TELEMETRY */}
+        <div className="glass-card flex flex-col justify-between p-6 sm:p-7 md:col-span-7">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+                Bảng việc hôm nay
+              </span>
+              <h2 className="mt-1 text-xl font-extrabold tracking-tight sm:text-2xl">
+                Xin chào, {me.display_name}
+              </h2>
+            </div>
+            {pendingPersonalCount > 0 && (
+              <span className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold text-amber-500 tabular-nums">
+                <span className="h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_8px_#FBBF24]" />
+                {pendingPersonalCount} việc riêng
+              </span>
+            )}
+          </div>
+
+          <div className="my-5 flex flex-col items-center gap-6 sm:flex-row">
+            {/* Luminous Apple Watch Progress Ring */}
+            <div className="relative flex h-[136px] w-[136px] shrink-0 items-center justify-center">
+              <svg viewBox="0 0 136 136" className="h-full w-full -rotate-90 overflow-visible">
+                <defs>
+                  <linearGradient id="choreHeroGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#34D399" />
+                    <stop offset="100%" stopColor="#06B6D4" />
+                  </linearGradient>
+                  <filter id="choreHeroGlow" x="-25%" y="-25%" width="150%" height="150%">
+                    <feGaussianBlur stdDeviation="3.5" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+                <circle
+                  cx="68"
+                  cy="68"
+                  r={heroRingR}
+                  fill="none"
+                  stroke="currentColor"
+                  className="text-slate-900/10 dark:text-white/10"
+                  strokeWidth="10"
+                />
+                <circle
+                  cx="68"
+                  cy="68"
+                  r={heroRingR}
+                  fill="none"
+                  stroke="url(#choreHeroGrad)"
+                  strokeWidth="10"
+                  strokeLinecap="round"
+                  strokeDasharray={`${heroRingFilled} ${heroRingCirc}`}
+                  filter="url(#choreHeroGlow)"
+                  className="transition-all duration-700 ease-out"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <span className="text-3xl font-extrabold leading-none tracking-[-0.04em] tabular-nums">
+                  {progressPct}%
+                </span>
+                <span className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Hoàn thành
                 </span>
               </div>
-              <div>
+            </div>
+
+            {/* 3 Clean Glass Telemetry Tiles */}
+            <div className="grid w-full flex-1 grid-cols-3 gap-2.5">
+              <div className="glass-card-inner p-3.5 text-center">
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                  Tiến độ hôm nay
+                  Đã xong
                 </div>
-                <div className="mt-0.5 text-lg font-extrabold tracking-tight tabular-nums">
+                <div className="mt-1.5 text-2xl font-extrabold text-emerald-500 tabular-nums">
                   {recurringSummary.done}
-                  <span className="text-sm font-medium text-slate-400">
-                    /{recurringSummary.total} việc
-                  </span>
+                </div>
+              </div>
+              <div className="glass-card-inner p-3.5 text-center">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Còn lại
+                </div>
+                <div className="mt-1.5 text-2xl font-extrabold tabular-nums">
+                  {remainingChoresCount}
+                </div>
+              </div>
+              <div className="glass-card-inner p-3.5 text-center">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Đang làm
+                </div>
+                <div className="mt-1.5 text-2xl font-extrabold text-amber-500 tabular-nums">
+                  {inProgressCount}
                 </div>
               </div>
             </div>
-          )}
+          </div>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {weeklyFundConfig.enabled && (
-              <button
-                type="button"
-                onClick={() => {
-                  haptic(10);
-                  onOpenWallet();
-                }}
-                className="glass-pill md:hidden inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-left transition active:scale-95"
-              >
-                <Wallet className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                <span className="font-bold">
-                  {me.current_balance.toLocaleString('vi-VN')}đ
-                </span>
-                {myBonusTotal > 0 && (
-                  <span className="text-[11px] font-semibold text-emerald-500">
-                    (+{myBonusTotal.toLocaleString('vi-VN')}đ)
-                  </span>
-                )}
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-              </button>
-            )}
+        {/* RIGHT HERO: EXPRESSIVE WALLET & SHARED FUND GLASS CARD */}
+        <div className="glass-card flex flex-col justify-between p-6 sm:p-7 md:col-span-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+              {weeklyFundConfig.enabled ? 'Ví quỹ tuần của bạn' : 'Quỹ chung cả nhà'}
+            </span>
+            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400/20 to-cyan-400/20 text-emerald-500">
+              <Wallet className="h-4 w-4" />
+            </div>
+          </div>
 
-            {sharedPartyFund.show_banner && (
-              <div className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-amber-500">
-                <PartyPopper className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-slate-500 dark:text-slate-400">Quỹ chung:</span>
-                <span className="font-bold text-slate-900 dark:text-white">
-                  {sharedPartyFund.balance.toLocaleString('vi-VN')}đ
-                </span>
+          <div className="my-4">
+            {weeklyFundConfig.enabled ? (
+              <>
+                <div className="text-[40px] font-extrabold leading-none tracking-[-0.04em] tabular-nums">
+                  {me.current_balance.toLocaleString('vi-VN')}
+                  <span className="ml-1 text-lg font-semibold text-slate-400">đ</span>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {myBonusTotal > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-500 tabular-nums">
+                      <Sparkles className="h-3 w-3" />+{myBonusTotal.toLocaleString('vi-VN')}đ thưởng
+                    </span>
+                  )}
+                  {sharedPartyFund.show_banner && (
+                    <span className="glass-pill inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold text-amber-500 tabular-nums">
+                      <PartyPopper className="h-3 w-3" />
+                      Quỹ chung {sharedPartyFund.balance.toLocaleString('vi-VN')}đ
+                    </span>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="text-[40px] font-extrabold leading-none tracking-[-0.04em] tabular-nums">
+                {sharedPartyFund.balance.toLocaleString('vi-VN')}
+                <span className="ml-1 text-lg font-semibold text-slate-400">đ</span>
               </div>
             )}
           </div>
+
+          {weeklyFundConfig.enabled && (
+            <button
+              type="button"
+              onClick={() => {
+                haptic(10);
+                onOpenWallet();
+              }}
+              className="glass-pill inline-flex w-full items-center justify-between rounded-2xl px-4 py-2.5 text-xs font-semibold transition hover:scale-[1.01] active:scale-[0.98]"
+            >
+              <span>Xem chi tiết ví &amp; lịch sử quỹ</span>
+              <ChevronRight className="h-4 w-4 text-emerald-500" />
+            </button>
+          )}
         </div>
-      )}
+      </section>
 
       {/* Open Shift Swaps & Bounty Requests */}
       {openSwapsForMe.length > 0 && (
@@ -719,29 +788,34 @@ export function ChoreBoard({
         </section>
       )}
 
-      {/* Section 2: General / Free-for-All Chores (Clean Checklist Rows) */}
-      <section className="space-y-2.5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-0.5">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-[#6B7280] dark:text-[#94A3B8]">
-            Việc chung ({filteredChores.length})
-          </h2>
+      {/* TIER 2 & 3 — GENERAL CHORES: VISIONOS FILTER PILLS + SPATIAL 2-COL GLASS GRID */}
+      <section className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-0.5">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-bold tracking-tight">
+              Việc chung
+            </h2>
+            <span className="glass-pill rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-slate-500 dark:text-slate-300">
+              {filteredChores.length}
+            </span>
+          </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             {activeChores.length >= 6 && (
-              <div className="relative flex-1 sm:flex-initial min-w-[140px]">
-                <Search className="w-3.5 h-3.5 text-[#9CA3AF] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="relative flex-1 sm:flex-initial min-w-[160px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Tìm việc..."
-                  className="w-full sm:w-40 h-8 pl-8 pr-2.5 rounded-lg bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] text-xs outline-none focus:border-[#059669]"
+                  placeholder="Tìm nhanh..."
+                  className="glass-pill w-full sm:w-44 h-9 pl-9 pr-3.5 rounded-full text-xs outline-none focus:border-emerald-400"
                 />
               </div>
             )}
 
             {featureFlags.recurring_tasks && (
-              <div className="flex items-center gap-1 overflow-x-auto">
+              <div className="glass-pill inline-flex items-center gap-0.5 rounded-full p-1 overflow-x-auto no-scrollbar">
                 {(
                   [
                     { key: 'all', label: 'Tất cả' },
@@ -754,10 +828,10 @@ export function ChoreBoard({
                     key={chip.key}
                     type="button"
                     onClick={() => setFilter(chip.key)}
-                    className={`h-8 px-2.5 rounded-lg text-xs font-medium whitespace-nowrap transition ${
+                    className={`rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap transition ${
                       filter === chip.key
-                        ? 'bg-[#111827] dark:bg-[#F8FAFC] text-white dark:text-[#0F172A]'
-                        : 'bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] text-[#6B7280] dark:text-[#94A3B8]'
+                        ? 'btn-luminous'
+                        : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
                     }`}
                   >
                     {chip.label}
@@ -769,14 +843,14 @@ export function ChoreBoard({
         </div>
 
         {filteredChores.length === 0 ? (
-          <div className="bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl p-6 text-center">
-            <Sparkles className="w-5 h-5 text-[#059669] mx-auto mb-1" />
-            <p className="text-sm font-semibold text-[#111827] dark:text-[#F8FAFC]">
-              {query.trim() ? 'Không tìm thấy việc phù hợp' : 'Hoàn thành hết'}
+          <div className="glass-card p-10 text-center">
+            <Sparkles className="w-6 h-6 text-emerald-500 mx-auto mb-2" />
+            <p className="text-sm font-bold">
+              {query.trim() ? 'Không tìm thấy việc phù hợp' : 'Tuyệt vời — Đã hoàn thành hết!'}
             </p>
           </div>
         ) : (
-          <div className="glass-card divide-y divide-slate-900/[0.06] dark:divide-white/[0.08] overflow-hidden">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {filteredChores.map((chore) => {
               const latest = latestLogByChore.get(chore.id);
               const cooldownMs = Math.max(0, chore.cooldown_minutes) * 60_000;
@@ -794,75 +868,56 @@ export function ChoreBoard({
               return (
                 <div
                   key={chore.id}
-                  className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:bg-[#F5F5F7]/70 dark:hover:bg-white/[0.03] transition"
+                  className="glass-card group flex flex-col justify-between gap-4 p-5 hover:-translate-y-0.5"
                 >
-                  {/* Top Row (Mobile full-width for Title & Status + far-right •••; Desktop Left Flex-1) */}
-                  <div className="flex items-start sm:items-center justify-between gap-2.5 sm:flex-1 sm:min-w-0">
-                    <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                  {/* Top Row: Luminous Squircle Icon + Full Title + Badges + Photo/Menu */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
                       <div
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 sm:mt-0 ${
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl transition ${
                           doneThisPeriod
-                            ? 'bg-[#ECFDF5] dark:bg-[#064E3B] text-[#059669] dark:text-[#34D399]'
+                            ? 'bg-gradient-to-br from-emerald-400/25 to-cyan-400/25 text-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.25)]'
                             : session
-                              ? 'bg-[#FFFBEB] dark:bg-[#451A03] text-[#D97706]'
-                              : 'bg-[#F3F4F6] dark:bg-[#0F172A] text-[#374151] dark:text-[#CBD5E1]'
+                              ? 'bg-amber-500/20 text-amber-500 shadow-[0_0_18px_rgba(245,158,11,0.25)]'
+                              : 'glass-card-inner text-slate-600 dark:text-slate-300'
                         }`}
                       >
-                        <ChoreIcon icon={chore.icon} className="w-4 h-4" />
+                        <ChoreIcon icon={chore.icon} className="w-5 h-5" />
                       </div>
+
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F8FAFC] leading-snug">
-                            {chore.title}
-                          </h3>
+                        <h3 className="text-[15px] font-bold leading-snug tracking-tight">
+                          {chore.title}
+                        </h3>
+
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                           {featureFlags.gamification && chore.points > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-[#ECFDF5] dark:bg-[#064E3B] text-[#059669] dark:text-[#34D399] text-[10px] font-bold tabular-nums whitespace-nowrap shrink-0">
+                            <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-500 tabular-nums">
                               +{chore.points} điểm
                             </span>
                           )}
                           {chore.bonus_amount > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-[#FFFBEB] dark:bg-[#451A03] text-[#B45309] dark:text-[#FCD34D] text-[10px] font-bold tabular-nums whitespace-nowrap shrink-0">
+                            <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-500 tabular-nums">
                               +{formatK(chore.bonus_amount)}
                             </span>
                           )}
-                        </div>
-
-                        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-[#6B7280] dark:text-[#94A3B8] tabular-nums min-w-0">
-                          {session ? (
-                            <span className="inline-flex items-center gap-1 text-[#B45309] dark:text-[#FCD34D] font-medium truncate">
-                              <Lock className="w-3 h-3 shrink-0" />
-                              <MemberAvatar
-                                name={session.member_name || ''}
-                                avatarUrl={session.member_avatar_url}
-                                size="xs"
-                              />
-                              <span className="truncate">{session.member_name} đang làm</span>
+                          {doneThisPeriod && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-500">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Đã xong
                             </span>
-                          ) : latest ? (
-                            <span className="inline-flex items-center gap-1.5 truncate">
-                              <MemberAvatar
-                                name={latest.member_name}
-                                avatarUrl={latest.member_avatar_url}
-                                size="xs"
-                              />
-                              <span className="truncate">
-                                {latest.member_name} • {compactTimeOnly(latest.server_timestamp)}
-                              </span>
-                            </span>
-                          ) : (
-                            <span>Chưa làm</span>
                           )}
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0 sm:hidden">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       {latest && (
                         <button
                           type="button"
                           onClick={() => onInspectPhoto(latest)}
                           aria-label={`Xem ảnh ${chore.title}`}
-                          className="relative w-8 h-8 rounded-lg overflow-hidden border border-[#E5E7EB] dark:border-[#334155] shrink-0 active:scale-95 transition"
+                          className="relative h-9 w-9 overflow-hidden rounded-xl border border-white/20 shadow-sm transition hover:scale-105 active:scale-95"
                         >
                           <ProtectedImage
                             src={latest.thumb_url || latest.proof_url}
@@ -878,65 +933,78 @@ export function ChoreBoard({
                           setDetailTarget({ kind: 'chore', chore, latest });
                         }}
                         aria-label={`Chi tiết ${chore.title}`}
-                        className="w-8 h-8 rounded-lg hover:bg-[#F3F4F6] dark:hover:bg-[#0F172A] flex items-center justify-center text-[#6B7280] dark:text-[#94A3B8]"
+                        className="glass-pill flex h-9 w-9 items-center justify-center rounded-full text-slate-400 transition hover:text-slate-900 dark:hover:text-white"
                       >
                         <MoreHorizontal className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
 
-                  {/* Bottom Row on Mobile / Right Side on Desktop */}
-                  <div className="flex items-center gap-1.5 w-full sm:w-auto sm:shrink-0">
-                    {latest && (
-                      <button
-                        type="button"
-                        onClick={() => onInspectPhoto(latest)}
-                        aria-label={`Xem ảnh ${chore.title}`}
-                        className="hidden sm:block relative w-8 h-8 rounded-lg overflow-hidden border border-[#E5E7EB] dark:border-[#334155] shrink-0 active:scale-95 transition"
-                      >
-                        <ProtectedImage
-                          src={latest.thumb_url || latest.proof_url}
-                          alt={chore.title}
-                          className="w-full h-full"
+                  {/* Middle: Live Status Chip */}
+                  <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums min-w-0">
+                    {session ? (
+                      <span className="inline-flex items-center gap-1.5 text-amber-500 font-semibold truncate">
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <MemberAvatar
+                          name={session.member_name || ''}
+                          avatarUrl={session.member_avatar_url}
+                          size="xs"
                         />
-                      </button>
+                        <span className="truncate">{session.member_name} đang thực hiện</span>
+                      </span>
+                    ) : latest ? (
+                      <span className="inline-flex items-center gap-1.5 truncate">
+                        <MemberAvatar
+                          name={latest.member_name}
+                          avatarUrl={latest.member_avatar_url}
+                          size="xs"
+                        />
+                        <span className="truncate">
+                          Gần nhất: <strong className="font-semibold text-slate-700 dark:text-slate-200">{latest.member_name}</strong> • {compactTimeOnly(latest.server_timestamp)}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">Chưa có lượt làm hôm nay</span>
                     )}
+                  </div>
 
+                  {/* Bottom: Full-Width Tactile Pill Actions */}
+                  <div className="pt-1">
                     {lockedByOther && session ? (
-                      <div className={`w-full sm:w-auto ${canReleaseLock ? 'grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-1' : 'flex'}`}>
-                        <span className="h-10 sm:h-9 px-3 rounded-xl bg-[#F3F4F6] dark:bg-[#0F172A] text-[#6B7280] dark:text-[#94A3B8] text-xs font-semibold inline-flex items-center justify-center gap-1 w-full sm:w-auto">
-                          <Lock className="w-3 h-3" />
-                          Đang làm
+                      <div className={canReleaseLock ? 'grid grid-cols-2 gap-2' : 'flex'}>
+                        <span className="glass-card-inner h-10 px-3 rounded-full text-slate-400 text-xs font-semibold inline-flex items-center justify-center gap-1.5 w-full">
+                          <Lock className="w-3.5 h-3.5" />
+                          Đang khóa
                         </span>
                         {canReleaseLock && (
                           <button
                             type="button"
                             disabled={busyLockId === session.id}
                             onClick={() => cancelSession(session.id)}
-                            className="h-10 sm:h-9 px-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] text-xs font-semibold text-[#DC2626] w-full sm:w-auto"
+                            className="h-10 px-3 rounded-full border border-rose-500/30 bg-rose-500/10 text-xs font-semibold text-rose-500 transition hover:bg-rose-500/20 w-full"
                           >
-                            Hủy
+                            Mở khóa
                           </button>
                         )}
                       </div>
                     ) : onCooldown ? (
-                      <span className="w-full sm:w-auto h-10 sm:h-9 px-3 rounded-xl bg-[#FEF3C7] dark:bg-[#451A03] text-[#B45309] dark:text-[#FCD34D] text-xs font-semibold inline-flex items-center justify-center gap-1 tabular-nums">
+                      <span className="h-10 px-4 rounded-full bg-amber-500/15 text-amber-500 text-xs font-bold inline-flex items-center justify-center gap-1.5 tabular-nums w-full">
                         <Clock className="w-3.5 h-3.5" />
-                        {formatCountdown(remainMs)}
+                        Chờ {formatCountdown(remainMs)}
                       </span>
                     ) : chore.require_before_after ? (
                       !session ? (
                         <button
                           type="button"
                           onClick={() => onStartCapture({ chore, assignedChore: null, phase: 'before' })}
-                          className="w-full sm:w-auto h-10 sm:h-9 px-3.5 rounded-xl bg-[#D97706] hover:bg-[#B45309] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition"
+                          className="w-full h-10 px-4 rounded-full bg-gradient-to-r from-amber-500 to-orange-500 text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 shadow-[0_8px_20px_-6px_rgba(245,158,11,0.55)] active:scale-[0.98] transition"
                         >
                           <Play className="w-3.5 h-3.5" />
-                          Bắt đầu
+                          Bắt đầu (Chụp Trước)
                         </button>
                       ) : unlockRemainMs > 0 ? (
-                        <div className={`w-full sm:w-auto ${canReleaseLock ? 'grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-1' : 'flex'}`}>
-                          <span className="h-10 sm:h-9 px-3 rounded-xl bg-[#FEF3C7] dark:bg-[#451A03] text-[#B45309] dark:text-[#FCD34D] text-xs font-bold inline-flex items-center justify-center gap-1 tabular-nums w-full sm:w-auto">
+                        <div className={canReleaseLock ? 'grid grid-cols-2 gap-2' : 'flex'}>
+                          <span className="h-10 px-3 rounded-full bg-amber-500/15 text-amber-500 text-xs font-bold inline-flex items-center justify-center gap-1.5 tabular-nums w-full">
                             <Timer className="w-3.5 h-3.5" />
                             {formatCountdown(unlockRemainMs)}
                           </span>
@@ -945,14 +1013,14 @@ export function ChoreBoard({
                               type="button"
                               disabled={busyLockId === session.id}
                               onClick={() => cancelSession(session.id)}
-                              className="h-10 sm:h-9 px-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] text-xs font-semibold text-[#DC2626] w-full sm:w-auto"
+                              className="h-10 px-3 rounded-full border border-rose-500/30 bg-rose-500/10 text-xs font-semibold text-rose-500 w-full"
                             >
                               Hủy
                             </button>
                           )}
                         </div>
                       ) : (
-                        <div className={`w-full sm:w-auto ${canReleaseLock ? 'grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-1' : 'flex'}`}>
+                        <div className={canReleaseLock ? 'grid grid-cols-2 gap-2' : 'flex'}>
                           <button
                             type="button"
                             onClick={() =>
@@ -963,7 +1031,7 @@ export function ChoreBoard({
                                 sessionId: session.id,
                               })
                             }
-                            className="h-10 sm:h-9 px-3.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition w-full sm:w-auto"
+                            className="btn-luminous h-10 px-4 rounded-full font-semibold text-xs inline-flex items-center justify-center gap-1.5 w-full"
                           >
                             <Camera className="w-3.5 h-3.5" />
                             Chụp xong
@@ -973,7 +1041,7 @@ export function ChoreBoard({
                               type="button"
                               disabled={busyLockId === session.id}
                               onClick={() => cancelSession(session.id)}
-                              className="h-10 sm:h-9 px-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] text-xs font-semibold text-[#DC2626] w-full sm:w-auto"
+                              className="h-10 px-3 rounded-full border border-rose-500/30 bg-rose-500/10 text-xs font-semibold text-rose-500 w-full"
                             >
                               Hủy
                             </button>
@@ -981,7 +1049,7 @@ export function ChoreBoard({
                         </div>
                       )
                     ) : lockedByMe && session ? (
-                      <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:items-center sm:gap-1 sm:w-auto">
+                      <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
                           onClick={() =>
@@ -992,7 +1060,7 @@ export function ChoreBoard({
                               sessionId: session.id,
                             })
                           }
-                          className="h-10 sm:h-9 px-3.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition w-full sm:w-auto"
+                          className="btn-luminous h-10 px-4 rounded-full font-semibold text-xs inline-flex items-center justify-center gap-1.5 w-full"
                         >
                           <Camera className="w-3.5 h-3.5" />
                           Chụp xong
@@ -1001,44 +1069,32 @@ export function ChoreBoard({
                           type="button"
                           disabled={busyLockId === session.id}
                           onClick={() => cancelSession(session.id)}
-                          className="h-10 sm:h-9 px-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] text-xs font-semibold text-[#DC2626] w-full sm:w-auto"
+                          className="h-10 px-3 rounded-full border border-rose-500/30 bg-rose-500/10 text-xs font-semibold text-rose-500 w-full"
                         >
                           Hủy
                         </button>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:items-center sm:gap-1 sm:w-auto">
+                      <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
                           disabled={busyLockId === chore.id}
                           onClick={() => void startLockOnly(chore, null)}
-                          className="h-10 sm:h-9 px-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] text-[#374151] dark:text-[#CBD5E1] font-semibold text-xs inline-flex items-center justify-center gap-1 w-full sm:w-auto"
+                          className="glass-pill h-10 px-3 rounded-full font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition hover:scale-[1.02] active:scale-95 w-full"
                         >
-                          <Play className="w-3 h-3" />
+                          <Play className="w-3.5 h-3.5 text-emerald-500" />
                           Bắt đầu
                         </button>
                         <button
                           type="button"
                           onClick={() => onStartCapture({ chore, assignedChore: null, phase: 'single' })}
-                          className="h-10 sm:h-9 px-3.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition w-full sm:w-auto"
+                          className="btn-luminous h-10 px-4 rounded-full font-semibold text-xs inline-flex items-center justify-center gap-1.5 w-full"
                         >
                           <Camera className="w-3.5 h-3.5" />
                           Chụp xong
                         </button>
                       </div>
                     )}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptic(10);
-                        setDetailTarget({ kind: 'chore', chore, latest });
-                      }}
-                      aria-label={`Chi tiết ${chore.title}`}
-                      className="hidden sm:flex w-8 h-8 rounded-lg hover:bg-[#F3F4F6] dark:hover:bg-[#0F172A] items-center justify-center text-[#6B7280] dark:text-[#94A3B8] shrink-0"
-                    >
-                      <MoreHorizontal className="w-4 h-4" />
-                    </button>
                   </div>
                 </div>
               );
