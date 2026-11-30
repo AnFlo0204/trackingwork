@@ -23,6 +23,8 @@ export async function POST(req: Request) {
     const serverTime = await fetchAuthoritativeServerTime();
     const serverNowMs = Date.parse(serverTime.isoUtc) || Date.now();
     const todayDate = getVnDateParts(serverNowMs).dateStr;
+    const reqDate = String(body?.logged_date || '').trim();
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(reqDate) && reqDate <= todayDate ? reqDate : todayDate;
 
     if (kind === 'water') {
       const amountMl = Math.max(50, Math.min(3000, Math.round(Number(body?.amount_ml || 250))));
@@ -31,7 +33,7 @@ export async function POST(req: Request) {
         .insert({
           user_id: me.id,
           amount_ml: amountMl,
-          logged_date: todayDate,
+          logged_date: targetDate,
         })
         .select('*')
         .single();
@@ -115,7 +117,7 @@ export async function POST(req: Request) {
         fat_g: fatG,
         image_url: null,
         image_storage_path: storagePath,
-        logged_date: todayDate,
+        logged_date: targetDate,
       })
       .select('*')
       .single();

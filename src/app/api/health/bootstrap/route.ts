@@ -1,13 +1,66 @@
 import { NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/auth';
 import { computeSmartRollover } from '@/lib/healthCalc';
-import type { CalorieLogItem, HealthProfile, WaterLogItem, WeightLogItem } from '@/lib/healthTypes';
+import {
+  DEFAULT_COACH_APPEARANCE,
+  DEFAULT_COACH_PHRASES,
+  type CalorieLogItem,
+  type CoachAppearance,
+  type CoachPhrases,
+  type HealthProfile,
+  type WaterLogItem,
+  type WeightLogItem,
+} from '@/lib/healthTypes';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 import { addDaysToVnDateStr, fetchAuthoritativeServerTime, getVnDateParts } from '@/lib/time';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+function sanitizePhrases(raw: unknown): CoachPhrases {
+  const base: CoachPhrases = {
+    over_calories: [...DEFAULT_COACH_PHRASES.over_calories],
+    weight_up: [...DEFAULT_COACH_PHRASES.weight_up],
+    lazy_log: [...DEFAULT_COACH_PHRASES.lazy_log],
+    on_track: [...DEFAULT_COACH_PHRASES.on_track],
+  };
+  if (!raw || typeof raw !== 'object') return base;
+  const obj = raw as Record<string, unknown>;
+  (['over_calories', 'weight_up', 'lazy_log', 'on_track'] as const).forEach((k) => {
+    if (Array.isArray(obj[k])) {
+      const cleaned = obj[k]
+        .map((s) => String(s || '').trim())
+        .filter((s) => s.length > 0)
+        .slice(0, 12);
+      if (cleaned.length > 0) {
+        base[k] = cleaned;
+      }
+    }
+  });
+  return base;
+}
+
+function sanitizeAppearance(raw: unknown): CoachAppearance {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_COACH_APPEARANCE };
+  const obj = raw as Record<string, unknown>;
+  const acc = obj.accessory;
+  return {
+    skinTone: typeof obj.skinTone === 'string' && obj.skinTone ? obj.skinTone : DEFAULT_COACH_APPEARANCE.skinTone,
+    outfitColor:
+      typeof obj.outfitColor === 'string' && obj.outfitColor
+        ? obj.outfitColor
+        : DEFAULT_COACH_APPEARANCE.outfitColor,
+    hairColor:
+      typeof obj.hairColor === 'string' && obj.hairColor
+        ? obj.hairColor
+        : DEFAULT_COACH_APPEARANCE.hairColor,
+    accessory:
+      acc === 'none' || acc === 'headband' || acc === 'glasses' || acc === 'whistle'
+        ? acc
+        : DEFAULT_COACH_APPEARANCE.accessory,
+  };
+}
+
+export async function GET(req: Request) {
   const session = await getAuthenticatedSession();
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -18,7 +71,12 @@ export async function GET() {
     const serverTime = await fetchAuthoritativeServerTime();
     const serverNowMs = Date.parse(serverTime.isoUtc) || Date.now();
     const todayDate = getVnDateParts(serverNowMs).dateStr;
-    const yesterdayDate = addDaysToVnDateStr(todayDate, -1);
+
+    const { searchParams } = new URL(req.url);
+    const reqDate = String(searchParams.get('date') || '').trim();
+    const selectedDate =
+      /^\d{4}-\d{2}-\d{2}$/.test(reqDate) && reqDate <= todayDate ? reqDate : todayDate;
+    const yesterdayDate = addDaysToVnDateStr(selectedDate, -1);
 
     const supabase = getSupabaseAdmin();
 
@@ -36,16 +94,26 @@ export async function GET() {
         .select('*')
         .eq('user_id', me.id)
         .gte('logged_date', yesterdayDate)
-        .lte('logged_date', todayDate)
+        .lte('logged_date', selectedDate)
         .order('created_at', { ascending: false })
         .limit(120),
       supabase
         .from('water_logs')
         .select('*')
         .eq('user_id', me.id)
-        .eq('logged_date', todayDate)
+        .eq('logged_date', selectedDate)
         .order('created_at', { ascending: false }),
     ]);
+
+    let customCoachSignedUrl: string | null = profileRes.data?.custom_coach_glb_url || null;
+    if (profileRes.data?.custom_coach_glb_path) {
+      const { data: glbSigned } = await supabase.storage
+        .from('coach-models')
+        .createSignedUrl(profileRes.data.custom_coach_glb_path, 3600);
+      if (glbSigned?.signedUrl) {
+        customCoachSignedUrl = glbSigned.signedUrl;
+      }
+    }
 
     const profile: HealthProfile | null = profileRes.data
       ? {
@@ -69,16 +137,18 @@ export async function GET() {
               : null,
           rollover_enabled: Boolean(profileRes.data.rollover_enabled ?? true),
           health_privacy_accepted_at: profileRes.data.health_privacy_accepted_at || null,
+          coach_phrases: sanitizePhrases(profileRes.data.coach_phrases),
+          coach_appearance: sanitizeAppearance(profileRes.data.coach_appearance),
+          custom_coach_glb_url: customCoachSignedUrl,
           updated_at: profileRes.data.updated_at,
         }
       : null;
 
     const rawCalorieLogs = (calorieRes.data || []) as Array<Record<string, unknown>>;
-    const todayRaw = rawCalorieLogs.filter((l) => l.logged_date === todayDate);
+    const selectedRaw = rawCalorieLogs.filter((l) => l.logged_date === selectedDate);
     const yesterdayRaw = rawCalorieLogs.filter((l) => l.logged_date === yesterdayDate);
 
-    // Resolve private meal photo signed URLs exclusively for owner
-    const storagePaths = todayRaw
+    const storagePaths = selectedRaw
       .map((l) => (typeof l.image_storage_path === 'string' ? l.image_storage_path : null))
       .filter((p): p is string => Boolean(p));
 
@@ -94,7 +164,7 @@ export async function GET() {
       }
     }
 
-    const todayCalorieLogs: CalorieLogItem[] = todayRaw.map((l) => {
+    const todayCalorieLogs: CalorieLogItem[] = selectedRaw.map((l) => {
       const sp = typeof l.image_storage_path === 'string' ? l.image_storage_path : null;
       return {
         id: String(l.id),
@@ -112,9 +182,11 @@ export async function GET() {
       };
     });
 
-    const todayIntakeKcal = todayCalorieLogs
-      .filter((l) => l.type === 'intake')
-      .reduce((acc, l) => acc + l.calories, 0);
+    const intakeLogs = todayCalorieLogs.filter((l) => l.type === 'intake');
+    const todayIntakeKcal = intakeLogs.reduce((acc, l) => acc + l.calories, 0);
+    const todayProteinG = intakeLogs.reduce((acc, l) => acc + l.protein_g, 0);
+    const todayCarbsG = intakeLogs.reduce((acc, l) => acc + l.carbs_g, 0);
+    const todayFatG = intakeLogs.reduce((acc, l) => acc + l.fat_g, 0);
     const todayBurnKcal = todayCalorieLogs
       .filter((l) => l.type === 'burn')
       .reduce((acc, l) => acc + l.calories, 0);
@@ -158,12 +230,16 @@ export async function GET() {
       me,
       profile,
       todayDate,
+      selectedDate,
       yesterdayDate,
       todayCalorieLogs,
       todayWaterLogs,
       weightLogs,
       todayIntakeKcal,
       todayBurnKcal,
+      todayProteinG,
+      todayCarbsG,
+      todayFatG,
       todayWaterMl,
       yesterdayNetIntake,
       baseDailyGoal,

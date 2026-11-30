@@ -16,11 +16,10 @@ export async function DELETE(req: Request) {
   try {
     const supabase = getSupabaseAdmin();
 
-    // Remove user's private meal photos from Storage
-    const { data: mealLogs } = await supabase
-      .from('calorie_logs')
-      .select('image_storage_path')
-      .eq('user_id', me.id);
+    const [{ data: mealLogs }, { data: prof }] = await Promise.all([
+      supabase.from('calorie_logs').select('image_storage_path').eq('user_id', me.id),
+      supabase.from('health_profiles').select('custom_coach_glb_path').eq('user_id', me.id).maybeSingle(),
+    ]);
 
     const paths = (mealLogs || [])
       .map((l) => l.image_storage_path)
@@ -28,6 +27,9 @@ export async function DELETE(req: Request) {
 
     if (paths.length > 0) {
       await supabase.storage.from('meal-photos').remove(paths).catch(() => undefined);
+    }
+    if (prof?.custom_coach_glb_path) {
+      await supabase.storage.from('coach-models').remove([prof.custom_coach_glb_path]).catch(() => undefined);
     }
 
     await Promise.all([
