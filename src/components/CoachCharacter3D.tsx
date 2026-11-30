@@ -1,6 +1,6 @@
 'use client';
 
-import {
+import React, {
   Component,
   Suspense,
   useCallback,
@@ -8,38 +8,652 @@ import {
   useMemo,
   useRef,
   useState,
-  type PointerEvent,
-  type ReactNode,
 } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { ContactShadows, Environment, RoundedBox, useGLTF } from '@react-three/drei';
-import { Volume2 } from 'lucide-react';
+import { ContactShadows, Environment, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import { Volume2, VolumeX, Loader2 } from 'lucide-react';
+import { coachVoiceEngine } from '@/lib/coachVoicePlayer';
 import {
   DEFAULT_COACH_APPEARANCE,
+  DEFAULT_COACH_PHRASES,
   type CoachAppearance,
   type CoachMood,
+  type CoachPhraseEntry,
+  type CoachPhrases,
+  type CoachVoiceGender,
+  type GlobalCoachConfig,
 } from '@/lib/healthTypes';
 
-interface CoachCharacter3DProps {
+export interface CoachCharacter3DProps {
   mood: CoachMood;
-  phrase: string;
   appearance?: CoachAppearance | null;
+  phrases?: CoachPhrases | null;
+  voiceGender?: CoachVoiceGender;
+  globalCoach?: GlobalCoachConfig | null;
   customGlbUrl?: string | null;
-  speechTriggerKey?: number;
+  overrideScale?: number | null;
+  overrideYOffset?: number | null;
+  compact?: boolean;
   darkMode?: boolean;
 }
 
+const MOOD_META: Record<CoachMood, { label: string; badgeClass: string; rimColor: string }> = {
+  over_calories: {
+    label: 'Cảnh báo lố calo',
+    badgeClass: 'bg-rose-500/15 text-rose-500 border-rose-500/30',
+    rimColor: '#F43F5E',
+  },
+  weight_up: {
+    label: 'Cân nặng nhích lên',
+    badgeClass: 'bg-amber-500/15 text-amber-500 border-amber-500/30',
+    rimColor: '#F59E0B',
+  },
+  lazy_log: {
+    label: 'Chưa ghi món',
+    badgeClass: 'bg-amber-500/15 text-amber-500 border-amber-500/30',
+    rimColor: '#F59E0B',
+  },
+  on_track: {
+    label: 'Đang đúng mục tiêu',
+    badgeClass: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30',
+    rimColor: '#10B981',
+  },
+};
+
+interface MorphBinding {
+  mesh: THREE.Mesh;
+  index: number;
+  kind: 'mouth' | 'blink';
+  weight: number;
+}
+
+interface CustomGlbProps {
+  url: string;
+  mood: CoachMood;
+  modelScale: number;
+  modelYOffset: number;
+  pointerRef: React.MutableRefObject<{ x: number; y: number }>;
+}
+
+function CustomGlbModel({
+  url,
+  mood,
+  modelScale,
+  modelYOffset,
+  pointerRef,
+}: CustomGlbProps) {
+  const gltf = useGLTF(url);
+  const rootRef = useRef<THREE.Group>(null);
+  const smoothAmpRef = useRef(0);
+  const blinkRef = useRef({ nextBlink: 2.2, progress: 0 });
+
+  const rig = useMemo(() => {
+    const cloned = gltf.scene.clone(true);
+    const box = new THREE.Box3().setFromObject(cloned);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+
+    const maxDim = Math.max(size.y, size.x, size.z, 0.01);
+    const normScale = 1.95 / maxDim;
+    cloned.scale.setScalar(normScale);
+    cloned.position.set(
+      -center.x * normScale,
+      -box.min.y * normScale - 0.95,
+      -center.z * normScale,
+    );
+
+    const morphBindings: MorphBinding[] = [];
+    let jawBone: THREE.Object3D | null = null;
+    let jawBaseRotX = 0;
+    let headBone: THREE.Object3D | null = null;
+    let headBaseRotX = 0;
+    let headBaseRotY = 0;
+
+    cloned.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        if (mesh.morphTargetDictionary && mesh.morphTargetInfluences) {
+          for (const [name, idx] of Object.entries(mesh.morphTargetDictionary)) {
+            const lower = name.toLowerCase();
+            if (
+              lower.includes('jawopen') ||
+              lower.includes('mouthopen') ||
+              lower.includes('viseme_aa') ||
+              lower.includes('viseme_oh') ||
+              lower.includes('viseme_o') ||
+              lower.includes('mouth_open') ||
+              lower === 'aa' ||
+              lower === 'oh'
+            ) {
+              morphBindings.push({
+                mesh,
+                index: idx,
+                kind: 'mouth',
+                weight: lower.includes('jaw') || lower.includes('mouthopen') ? 0.9 : 0.65,
+              });
+            } else if (
+              lower.includes('eyeblink') ||
+              lower.includes('blink_l') ||
+              lower.includes('blink_r') ||
+              lower === 'blink'
+            ) {
+              morphBindings.push({
+                mesh,
+                index: idx,
+                kind: 'blink',
+                weight: 1.0,
+              });
+            }
+          }
+        }
+      }
+
+      if ((obj as THREE.Bone).isBone || obj.type === 'Bone' || obj.name) {
+        const lower = obj.name.toLowerCase();
+        if (!jawBone && (lower.includes('jaw') || lower.includes('chin'))) {
+          jawBone = obj;
+          jawBaseRotX = obj.rotation.x;
+        } else if (
+          !headBone &&
+          (lower === 'head' || lower.endsWith('_head') || lower.includes('mixamorighead'))
+        ) {
+          headBone = obj;
+          headBaseRotX = obj.rotation.x;
+          headBaseRotY = obj.rotation.y;
+        }
+      }
+    });
+
+    const hasMouthMorphs = morphBindings.some((b) => b.kind === 'mouth');
+
+    return {
+      scene: cloned,
+      morphBindings,
+      hasMouthMorphs,
+      jawBone: jawBone as THREE.Object3D | null,
+      jawBaseRotX,
+      headBone: headBone as THREE.Object3D | null,
+      headBaseRotX,
+      headBaseRotY,
+    };
+  }, [gltf.scene]);
+
+  useFrame((state, delta) => {
+    const t = state.clock.elapsedTime;
+    const rawAmp = coachVoiceEngine.getLiveRms();
+    const smoothFactor = Math.min(1, delta * 18);
+    smoothAmpRef.current = THREE.MathUtils.lerp(smoothAmpRef.current, rawAmp, smoothFactor);
+    const amp = smoothAmpRef.current;
+
+    // Blink envelope
+    if (t > blinkRef.current.nextBlink) {
+      blinkRef.current.progress += delta * 14;
+      if (blinkRef.current.progress >= Math.PI) {
+        blinkRef.current.progress = 0;
+        blinkRef.current.nextBlink = t + 2.4 + Math.random() * 2.8;
+      }
+    }
+    const blinkVal = Math.sin(blinkRef.current.progress);
+
+    // 1. Drive ARKit / Oculus Viseme / jawOpen morph targets if available
+    for (let i = 0; i < rig.morphBindings.length; i++) {
+      const b = rig.morphBindings[i];
+      const influences = b.mesh.morphTargetInfluences;
+      if (!influences) continue;
+      if (b.kind === 'mouth') {
+        const target = Math.min(1, amp * b.weight);
+        influences[b.index] = THREE.MathUtils.lerp(influences[b.index] || 0, target, smoothFactor);
+      } else if (b.kind === 'blink') {
+        influences[b.index] = blinkVal;
+      }
+    }
+
+    // 2. Drive jaw bone rotation if found (especially when morph targets are absent)
+    if (rig.jawBone) {
+      const jawFactor = rig.hasMouthMorphs ? 0.14 : 0.38;
+      rig.jawBone.rotation.x = THREE.MathUtils.lerp(
+        rig.jawBone.rotation.x,
+        rig.jawBaseRotX + amp * jawFactor,
+        smoothFactor,
+      );
+    }
+
+    // 3. Expressive head-talk + cursor look-at
+    if (rig.headBone) {
+      const talkNod = amp > 0.03 ? Math.sin(t * 16) * amp * 0.12 : 0;
+      const targetHeadY = rig.headBaseRotY + pointerRef.current.x * 0.28;
+      const targetHeadX = rig.headBaseRotX - pointerRef.current.y * 0.14 + talkNod;
+      rig.headBone.rotation.y = THREE.MathUtils.lerp(rig.headBone.rotation.y, targetHeadY, delta * 6);
+      rig.headBone.rotation.x = THREE.MathUtils.lerp(rig.headBone.rotation.x, targetHeadX, delta * 10);
+    }
+
+    // 4. Whole-model pose, breathing, & energetic speech bounce (guarantees liveliness even on static GLBs)
+    if (rootRef.current) {
+      const baseBounce =
+        mood === 'on_track' ? Math.sin(t * 2.8) * 0.045 : Math.sin(t * 1.9) * 0.025;
+      const talkBounce = !rig.hasMouthMorphs && amp > 0.02 ? Math.abs(Math.sin(t * 15)) * amp * 0.075 : amp * 0.025;
+      const talkTiltX = !rig.hasMouthMorphs && amp > 0.02 ? Math.sin(t * 13) * amp * 0.09 : 0;
+      const talkTiltZ = !rig.hasMouthMorphs && amp > 0.02 ? Math.cos(t * 11) * amp * 0.05 : 0;
+
+      rootRef.current.position.y = modelYOffset + baseBounce + talkBounce;
+      rootRef.current.rotation.y = THREE.MathUtils.lerp(
+        rootRef.current.rotation.y,
+        pointerRef.current.x * 0.34,
+        delta * 5,
+      );
+      rootRef.current.rotation.x = THREE.MathUtils.lerp(
+        rootRef.current.rotation.x,
+        talkTiltX,
+        delta * 10,
+      );
+      rootRef.current.rotation.z = THREE.MathUtils.lerp(
+        rootRef.current.rotation.z,
+        talkTiltZ,
+        delta * 10,
+      );
+
+      // Subtle squash-and-stretch volume pulse when speaking on non-morph GLBs
+      const pulse = !rig.hasMouthMorphs ? 1 + amp * 0.035 : 1;
+      rootRef.current.scale.set(
+        modelScale * (1 - (pulse - 1) * 0.35),
+        modelScale * pulse,
+        modelScale * (1 - (pulse - 1) * 0.35),
+      );
+    }
+  });
+
+  return (
+    <group ref={rootRef} position={[0, modelYOffset, 0]} scale={modelScale}>
+      <primitive object={rig.scene} />
+    </group>
+  );
+}
+
+interface SculptedTrainerProps {
+  mood: CoachMood;
+  appearance: CoachAppearance;
+  pointerRef: React.MutableRefObject<{ x: number; y: number }>;
+}
+
+function SculptedTrainerMesh({ mood, appearance, pointerRef }: SculptedTrainerProps) {
+  const rootRef = useRef<THREE.Group>(null);
+  const headGroupRef = useRef<THREE.Group>(null);
+  const leftArmRef = useRef<THREE.Group>(null);
+  const rightArmRef = useRef<THREE.Group>(null);
+  const leftPupilRef = useRef<THREE.Mesh>(null);
+  const rightPupilRef = useRef<THREE.Mesh>(null);
+  const leftEyeGroupRef = useRef<THREE.Group>(null);
+  const rightEyeGroupRef = useRef<THREE.Group>(null);
+  const leftBrowRef = useRef<THREE.Mesh>(null);
+  const rightBrowRef = useRef<THREE.Mesh>(null);
+  const mouthRef = useRef<THREE.Mesh>(null);
+
+  const smoothAmpRef = useRef(0);
+  const blinkStateRef = useRef({ nextBlink: 2.5, progress: 0 });
+
+  const skinMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: appearance.skinTone,
+        roughness: 0.45,
+        metalness: 0.05,
+      }),
+    [appearance.skinTone],
+  );
+
+  const outfitMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: appearance.outfitColor,
+        roughness: 0.35,
+        metalness: 0.14,
+      }),
+    [appearance.outfitColor],
+  );
+
+  const hairMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: appearance.hairColor,
+        roughness: 0.62,
+        metalness: 0.08,
+      }),
+    [appearance.hairColor],
+  );
+
+  useFrame((state, delta) => {
+    const t = state.clock.elapsedTime;
+    const rawAmp = coachVoiceEngine.getLiveRms();
+    smoothAmpRef.current = THREE.MathUtils.lerp(
+      smoothAmpRef.current,
+      rawAmp,
+      Math.min(1, delta * 20),
+    );
+    const amp = smoothAmpRef.current;
+
+    if (rootRef.current) {
+      const idleY =
+        mood === 'on_track'
+          ? Math.abs(Math.sin(t * 2.6)) * 0.06
+          : Math.sin(t * 2.0) * 0.03;
+      rootRef.current.position.y = -0.35 + idleY + amp * 0.025;
+      rootRef.current.rotation.y = THREE.MathUtils.lerp(
+        rootRef.current.rotation.y,
+        pointerRef.current.x * 0.22,
+        delta * 5,
+      );
+    }
+
+    if (headGroupRef.current) {
+      const talkNod = amp > 0.03 ? Math.sin(t * 15) * amp * 0.08 : 0;
+      const targetHeadY = pointerRef.current.x * 0.42;
+      const targetHeadX = -pointerRef.current.y * 0.22 + (mood === 'lazy_log' ? 0.12 : 0) + talkNod;
+      const targetHeadZ = mood === 'weight_up' ? 0.12 : mood === 'over_calories' ? -0.05 : 0;
+
+      headGroupRef.current.rotation.y = THREE.MathUtils.lerp(
+        headGroupRef.current.rotation.y,
+        targetHeadY,
+        delta * 7,
+      );
+      headGroupRef.current.rotation.x = THREE.MathUtils.lerp(
+        headGroupRef.current.rotation.x,
+        targetHeadX,
+        delta * 9,
+      );
+      headGroupRef.current.rotation.z = THREE.MathUtils.lerp(
+        headGroupRef.current.rotation.z,
+        targetHeadZ,
+        delta * 5,
+      );
+    }
+
+    const pupilX = THREE.MathUtils.clamp(pointerRef.current.x * 0.026, -0.028, 0.028);
+    const pupilY = THREE.MathUtils.clamp(pointerRef.current.y * 0.018, -0.02, 0.02);
+    if (leftPupilRef.current && rightPupilRef.current) {
+      leftPupilRef.current.position.x = THREE.MathUtils.lerp(
+        leftPupilRef.current.position.x,
+        pupilX,
+        delta * 12,
+      );
+      leftPupilRef.current.position.y = THREE.MathUtils.lerp(
+        leftPupilRef.current.position.y,
+        pupilY,
+        delta * 12,
+      );
+      rightPupilRef.current.position.x = THREE.MathUtils.lerp(
+        rightPupilRef.current.position.x,
+        pupilX,
+        delta * 12,
+      );
+      rightPupilRef.current.position.y = THREE.MathUtils.lerp(
+        rightPupilRef.current.position.y,
+        pupilY,
+        delta * 12,
+      );
+    }
+
+    if (t > blinkStateRef.current.nextBlink) {
+      blinkStateRef.current.progress += delta * 14;
+      if (blinkStateRef.current.progress >= Math.PI) {
+        blinkStateRef.current.progress = 0;
+        blinkStateRef.current.nextBlink = t + 2.4 + Math.random() * 2.6;
+      }
+    }
+    const blinkScaleY = Math.max(0.08, 1 - Math.sin(blinkStateRef.current.progress) * 0.92);
+    if (leftEyeGroupRef.current && rightEyeGroupRef.current) {
+      leftEyeGroupRef.current.scale.y = blinkScaleY;
+      rightEyeGroupRef.current.scale.y = blinkScaleY;
+    }
+
+    if (leftBrowRef.current && rightBrowRef.current) {
+      let leftAngle = 0;
+      let rightAngle = 0;
+      let browY = 0.21;
+      if (mood === 'over_calories') {
+        leftAngle = -0.28;
+        rightAngle = 0.28;
+        browY = 0.19;
+      } else if (mood === 'weight_up') {
+        leftAngle = 0.16;
+        rightAngle = -0.05;
+        browY = 0.22;
+      } else if (mood === 'on_track') {
+        leftAngle = 0.08;
+        rightAngle = -0.08;
+        browY = 0.23;
+      }
+      leftBrowRef.current.rotation.z = THREE.MathUtils.lerp(
+        leftBrowRef.current.rotation.z,
+        leftAngle,
+        delta * 6,
+      );
+      rightBrowRef.current.rotation.z = THREE.MathUtils.lerp(
+        rightBrowRef.current.rotation.z,
+        rightAngle,
+        delta * 6,
+      );
+      leftBrowRef.current.position.y = browY;
+      rightBrowRef.current.position.y = browY;
+    }
+
+    // Real-time Web Audio RMS lip-sync
+    if (mouthRef.current) {
+      if (amp > 0.02) {
+        const openY = 0.3 + amp * 1.45;
+        const openX = 0.85 + Math.sin(t * 20) * amp * 0.25;
+        mouthRef.current.scale.y = THREE.MathUtils.lerp(mouthRef.current.scale.y, openY, delta * 22);
+        mouthRef.current.scale.x = THREE.MathUtils.lerp(mouthRef.current.scale.x, openX, delta * 22);
+      } else {
+        const idleMouthY = mood === 'on_track' ? 0.55 : mood === 'over_calories' ? 0.35 : 0.26;
+        const idleMouthX = mood === 'on_track' ? 1.1 : 0.85;
+        mouthRef.current.scale.y = THREE.MathUtils.lerp(mouthRef.current.scale.y, idleMouthY, delta * 10);
+        mouthRef.current.scale.x = THREE.MathUtils.lerp(mouthRef.current.scale.x, idleMouthX, delta * 10);
+      }
+    }
+
+    if (leftArmRef.current && rightArmRef.current) {
+      const talkGesture = amp > 0.03 ? Math.sin(t * 10) * amp * 0.2 : 0;
+      let lZ = 0.25;
+      let rZ = -0.25;
+      let lX = 0;
+      let rX = 0;
+
+      if (mood === 'over_calories') {
+        lZ = 0.68;
+        rZ = -0.68;
+        lX = 0.15 + talkGesture;
+        rX = 0.15 - talkGesture;
+      } else if (mood === 'on_track') {
+        lZ = 0.35;
+        rZ = -2.45 + Math.sin(t * 4.5) * 0.16;
+        rX = -0.25;
+      } else if (mood === 'weight_up') {
+        lZ = 0.2;
+        rZ = -1.25;
+        rX = -0.95;
+      } else {
+        lZ = 0.45;
+        rZ = -0.45;
+        lX = -0.55;
+        rX = -0.55 + Math.sin(t * 3) * 0.1;
+      }
+
+      leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, lZ, delta * 5);
+      rightArmRef.current.rotation.z = THREE.MathUtils.lerp(rightArmRef.current.rotation.z, rZ, delta * 5);
+      leftArmRef.current.rotation.x = THREE.MathUtils.lerp(leftArmRef.current.rotation.x, lX, delta * 5);
+      rightArmRef.current.rotation.x = THREE.MathUtils.lerp(rightArmRef.current.rotation.x, rX, delta * 5);
+    }
+  });
+
+  return (
+    <group ref={rootRef} position={[0, -0.35, 0]}>
+      <mesh position={[0, 0.35, 0]} castShadow receiveShadow material={outfitMat}>
+        <capsuleGeometry args={[0.31, 0.48, 12, 24]} />
+      </mesh>
+      <mesh position={[0, 0.65, 0.22]} rotation={[0.2, 0, 0]}>
+        <torusGeometry args={[0.14, 0.025, 10, 24, Math.PI]} />
+        <meshStandardMaterial color="#FAFAFA" roughness={0.3} />
+      </mesh>
+      <mesh position={[0, 0.45, 0.3]} castShadow>
+        <boxGeometry args={[0.16, 0.055, 0.04]} />
+        <meshStandardMaterial color="#FAFAFA" roughness={0.25} metalness={0.3} />
+      </mesh>
+      <mesh position={[0, 0.78, 0]} material={skinMat} castShadow>
+        <cylinderGeometry args={[0.1, 0.12, 0.18, 18]} />
+      </mesh>
+
+      <group ref={headGroupRef} position={[0, 1.15, 0]}>
+        <mesh castShadow receiveShadow material={skinMat}>
+          <sphereGeometry args={[0.38, 32, 32]} />
+        </mesh>
+        <mesh position={[-0.37, -0.02, 0]} material={skinMat}>
+          <sphereGeometry args={[0.075, 16, 16]} />
+        </mesh>
+        <mesh position={[0.37, -0.02, 0]} material={skinMat}>
+          <sphereGeometry args={[0.075, 16, 16]} />
+        </mesh>
+
+        <mesh position={[0, 0.12, -0.04]} material={hairMat} castShadow>
+          <sphereGeometry args={[0.39, 28, 24, 0, Math.PI * 2, 0, Math.PI * 0.56]} />
+        </mesh>
+        <mesh position={[-0.12, 0.36, 0.14]} rotation={[0.25, 0, 0.22]} material={hairMat} castShadow>
+          <capsuleGeometry args={[0.09, 0.18, 8, 16]} />
+        </mesh>
+        <mesh position={[0.12, 0.37, 0.12]} rotation={[0.2, 0, -0.2]} material={hairMat} castShadow>
+          <capsuleGeometry args={[0.085, 0.16, 8, 16]} />
+        </mesh>
+
+        {appearance.accessory === 'headband' && (
+          <mesh position={[0, 0.16, 0.01]} rotation={[0.12, 0, 0]} castShadow>
+            <torusGeometry args={[0.382, 0.042, 12, 36]} />
+            <meshStandardMaterial color={appearance.outfitColor} roughness={0.4} metalness={0.1} />
+          </mesh>
+        )}
+
+        {appearance.accessory === 'glasses' && (
+          <group position={[0, 0.05, 0.36]}>
+            <mesh position={[-0.13, 0, 0]}>
+              <torusGeometry args={[0.085, 0.014, 10, 24]} />
+              <meshStandardMaterial color="#18181B" roughness={0.2} metalness={0.7} />
+            </mesh>
+            <mesh position={[0.13, 0, 0]}>
+              <torusGeometry args={[0.085, 0.014, 10, 24]} />
+              <meshStandardMaterial color="#18181B" roughness={0.2} metalness={0.7} />
+            </mesh>
+            <mesh position={[0, 0.01, 0]}>
+              <boxGeometry args={[0.09, 0.016, 0.016]} />
+              <meshStandardMaterial color="#18181B" roughness={0.2} metalness={0.7} />
+            </mesh>
+          </group>
+        )}
+
+        <group ref={leftEyeGroupRef} position={[-0.13, 0.05, 0.33]}>
+          <mesh>
+            <sphereGeometry args={[0.068, 18, 18]} />
+            <meshStandardMaterial color="#FFFFFF" roughness={0.15} />
+          </mesh>
+          <mesh ref={leftPupilRef} position={[0, 0, 0.052]}>
+            <sphereGeometry args={[0.036, 16, 16]} />
+            <meshStandardMaterial color="#111827" roughness={0.1} metalness={0.2} />
+          </mesh>
+        </group>
+
+        <group ref={rightEyeGroupRef} position={[0.13, 0.05, 0.33]}>
+          <mesh>
+            <sphereGeometry args={[0.068, 18, 18]} />
+            <meshStandardMaterial color="#FFFFFF" roughness={0.15} />
+          </mesh>
+          <mesh ref={rightPupilRef} position={[0, 0, 0.052]}>
+            <sphereGeometry args={[0.036, 16, 16]} />
+            <meshStandardMaterial color="#111827" roughness={0.1} metalness={0.2} />
+          </mesh>
+        </group>
+
+        <mesh ref={leftBrowRef} position={[-0.13, 0.21, 0.34]} material={hairMat}>
+          <capsuleGeometry args={[0.018, 0.085, 6, 10]} />
+        </mesh>
+        <mesh ref={rightBrowRef} position={[0.13, 0.21, 0.34]} material={hairMat}>
+          <capsuleGeometry args={[0.018, 0.085, 6, 10]} />
+        </mesh>
+
+        <mesh position={[0, -0.02, 0.37]} material={skinMat}>
+          <sphereGeometry args={[0.036, 14, 14]} />
+        </mesh>
+
+        <mesh position={[-0.22, -0.06, 0.31]}>
+          <sphereGeometry args={[0.045, 12, 12]} />
+          <meshStandardMaterial color="#FB7185" transparent opacity={0.25} roughness={0.8} />
+        </mesh>
+        <mesh position={[0.22, -0.06, 0.31]}>
+          <sphereGeometry args={[0.045, 12, 12]} />
+          <meshStandardMaterial color="#FB7185" transparent opacity={0.25} roughness={0.8} />
+        </mesh>
+
+        <mesh ref={mouthRef} position={[0, -0.15, 0.345]} scale={[0.9, 0.4, 0.5]}>
+          <sphereGeometry args={[0.075, 18, 14]} />
+          <meshStandardMaterial color="#9F1239" roughness={0.35} />
+        </mesh>
+      </group>
+
+      {appearance.accessory === 'whistle' && (
+        <group position={[0, 0.52, 0.33]}>
+          <mesh rotation={[0, 0, Math.PI / 2]}>
+            <cylinderGeometry args={[0.035, 0.035, 0.11, 16]} />
+            <meshStandardMaterial color="#E4E4E7" roughness={0.15} metalness={0.9} />
+          </mesh>
+        </group>
+      )}
+
+      <group ref={leftArmRef} position={[-0.36, 0.62, 0]}>
+        <mesh position={[-0.08, -0.22, 0]} material={outfitMat} castShadow>
+          <capsuleGeometry args={[0.095, 0.22, 8, 16]} />
+        </mesh>
+        <mesh position={[-0.08, -0.44, 0]} material={skinMat} castShadow>
+          <sphereGeometry args={[0.09, 16, 16]} />
+        </mesh>
+      </group>
+
+      <group ref={rightArmRef} position={[0.36, 0.62, 0]}>
+        <mesh position={[0.08, -0.22, 0]} material={outfitMat} castShadow>
+          <capsuleGeometry args={[0.095, 0.22, 8, 16]} />
+        </mesh>
+        <mesh position={[0.08, -0.44, 0]} material={skinMat} castShadow>
+          <sphereGeometry args={[0.09, 16, 16]} />
+        </mesh>
+      </group>
+
+      <mesh position={[-0.14, -0.15, 0]} castShadow>
+        <capsuleGeometry args={[0.105, 0.28, 8, 16]} />
+        <meshStandardMaterial color="#18181B" roughness={0.55} />
+      </mesh>
+      <mesh position={[0.14, -0.15, 0]} castShadow>
+        <capsuleGeometry args={[0.105, 0.28, 8, 16]} />
+        <meshStandardMaterial color="#18181B" roughness={0.55} />
+      </mesh>
+    </group>
+  );
+}
+
 class CanvasErrorBoundary extends Component<
-  { fallback: ReactNode; children: ReactNode },
+  { children: React.ReactNode; fallback: React.ReactNode },
   { hasError: boolean }
 > {
-  constructor(props: { fallback: ReactNode; children: ReactNode }) {
+  constructor(props: { children: React.ReactNode; fallback: React.ReactNode }) {
     super(props);
     this.state = { hasError: false };
   }
   static getDerivedStateFromError() {
     return { hasError: true };
+  }
+  componentDidUpdate(prevProps: { children: React.ReactNode }) {
+    if (prevProps.children !== this.props.children && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
   }
   render() {
     if (this.state.hasError) return this.props.fallback;
@@ -47,705 +661,257 @@ class CanvasErrorBoundary extends Component<
   }
 }
 
-export function speakCoachPhrase(
-  text: string,
-  callbacks?: {
-    onStart?: () => void;
-    onSyllable?: () => void;
-    onEnd?: () => void;
-  },
-): () => void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text.trim()) {
-    callbacks?.onEnd?.();
-    return () => undefined;
-  }
-
-  let pulseTimer: ReturnType<typeof setInterval> | null = null;
-  let cancelled = false;
-
-  const stop = () => {
-    cancelled = true;
-    if (pulseTimer) {
-      clearInterval(pulseTimer);
-      pulseTimer = null;
-    }
-    try {
-      window.speechSynthesis.cancel();
-    } catch {
-      // ignore speech cancel errors
-    }
-  };
-
-  try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = 'vi-VN';
-    utter.rate = 1.03;
-    utter.pitch = 1.02;
-
-    const voices = window.speechSynthesis.getVoices();
-    const viVoice =
-      voices.find((v) => v.lang.toLowerCase().startsWith('vi')) ||
-      voices.find((v) => v.name.toLowerCase().includes('vietnam'));
-    if (viVoice) utter.voice = viVoice;
-
-    const wordsCount = Math.max(4, text.trim().split(/\s+/).length);
-    const estDurationMs = Math.min(8000, Math.max(1500, wordsCount * 310));
-    let fallbackTimeout: ReturnType<typeof setTimeout> | null = null;
-
-    const finish = () => {
-      if (pulseTimer) {
-        clearInterval(pulseTimer);
-        pulseTimer = null;
-      }
-      if (fallbackTimeout) {
-        clearTimeout(fallbackTimeout);
-        fallbackTimeout = null;
-      }
-      if (!cancelled) callbacks?.onEnd?.();
-    };
-
-    utter.onstart = () => {
-      if (cancelled) return;
-      callbacks?.onStart?.();
-      pulseTimer = setInterval(() => {
-        if (!cancelled) callbacks?.onSyllable?.();
-      }, 115);
-    };
-    utter.onboundary = () => {
-      if (!cancelled) callbacks?.onSyllable?.();
-    };
-    utter.onend = finish;
-    utter.onerror = finish;
-
-    // Start immediately so browsers where onstart lags still animate mouth cleanly
-    callbacks?.onStart?.();
-    pulseTimer = setInterval(() => {
-      if (!cancelled) callbacks?.onSyllable?.();
-    }, 125);
-    fallbackTimeout = setTimeout(finish, estDurationMs);
-
-    window.speechSynthesis.speak(utter);
-  } catch {
-    callbacks?.onEnd?.();
-  }
-
-  return stop;
-}
-
-function CustomGlbModel({
-  url,
-  mood,
-  isSpeaking,
-}: {
-  url: string;
-  mood: CoachMood;
-  isSpeaking: boolean;
-}) {
-  const gltf = useGLTF(url);
-  const groupRef = useRef<THREE.Group>(null);
-  const cloned = useMemo(() => gltf.scene.clone(), [gltf.scene]);
-
-  useFrame((state) => {
-    if (!groupRef.current) return;
-    const t = state.clock.getElapsedTime();
-    const bob = mood === 'on_track' ? Math.abs(Math.sin(t * 4)) * 0.05 : Math.sin(t * 2) * 0.02;
-    groupRef.current.position.y = -0.75 + bob;
-    if (mood === 'over_calories') {
-      groupRef.current.rotation.y = Math.sin(t * 8) * 0.22;
-    } else if (isSpeaking) {
-      groupRef.current.rotation.y = Math.sin(t * 3.5) * 0.08;
-    } else {
-      groupRef.current.rotation.y = THREE.MathUtils.lerp(groupRef.current.rotation.y, 0, 0.08);
-    }
-  });
-
-  return (
-    <group ref={groupRef} scale={1.15}>
-      <primitive object={cloned} />
-    </group>
-  );
-}
-
-function SculptedTrainerMesh({
+export default function CoachCharacter3D({
   mood,
   appearance,
-  isSpeaking,
-  syllablePulse,
-  pointerRef,
-}: {
-  mood: CoachMood;
-  appearance: CoachAppearance;
-  isSpeaking: boolean;
-  syllablePulse: number;
-  pointerRef: React.MutableRefObject<{ x: number; y: number }>;
-}) {
-  const rootRef = useRef<THREE.Group>(null);
-  const torsoRef = useRef<THREE.Group>(null);
-  const headRef = useRef<THREE.Group>(null);
-  const leftArmRef = useRef<THREE.Group>(null);
-  const leftForearmRef = useRef<THREE.Group>(null);
-  const rightArmRef = useRef<THREE.Group>(null);
-  const rightForearmRef = useRef<THREE.Group>(null);
-  const thumbRef = useRef<THREE.Mesh>(null);
-  const leftPupilRef = useRef<THREE.Mesh>(null);
-  const rightPupilRef = useRef<THREE.Mesh>(null);
-  const leftLidRef = useRef<THREE.Mesh>(null);
-  const rightLidRef = useRef<THREE.Mesh>(null);
-  const leftBrowRef = useRef<THREE.Mesh>(null);
-  const rightBrowRef = useRef<THREE.Mesh>(null);
-  const jawRef = useRef<THREE.Group>(null);
-
-  const moodAccent =
-    mood === 'over_calories'
-      ? '#F43F5E'
-      : mood === 'weight_up'
-        ? '#F59E0B'
-        : mood === 'lazy_log'
-          ? '#F59E0B'
-          : '#10B981';
-
-  useFrame((state, delta) => {
-    const t = state.clock.getElapsedTime();
-    const k = Math.min(1, delta * 9);
-
-    // 1. Root bounce & breathing
-    if (rootRef.current) {
-      const targetY =
-        mood === 'on_track'
-          ? -0.22 + Math.abs(Math.sin(t * 4.5)) * 0.055
-          : -0.24 + Math.sin(t * 2.2) * 0.015;
-      rootRef.current.position.y = THREE.MathUtils.lerp(rootRef.current.position.y, targetY, k);
-    }
-
-    // 2. Head tracking + mood expressions
-    if (headRef.current) {
-      const ptrX = THREE.MathUtils.clamp(pointerRef.current.x, -1, 1);
-      const ptrY = THREE.MathUtils.clamp(pointerRef.current.y, -1, 1);
-
-      let targetYaw = ptrX * 0.25;
-      let targetPitch = -ptrY * 0.14;
-      let targetRoll = 0;
-
-      if (mood === 'over_calories') {
-        targetYaw = Math.sin(t * 9.5) * 0.24;
-        targetPitch = 0.08;
-      } else if (mood === 'weight_up') {
-        targetRoll = -0.14;
-        targetPitch = 0.12 + Math.sin(t * 1.8) * 0.03;
-      } else if (mood === 'lazy_log') {
-        targetYaw = ptrX * 0.18 + Math.sin(t * 2.4) * 0.08;
-        targetRoll = 0.08;
-      } else if (isSpeaking) {
-        targetPitch += Math.sin(t * 7) * 0.04;
-      }
-
-      headRef.current.rotation.y = THREE.MathUtils.lerp(headRef.current.rotation.y, targetYaw, k);
-      headRef.current.rotation.x = THREE.MathUtils.lerp(headRef.current.rotation.x, targetPitch, k);
-      headRef.current.rotation.z = THREE.MathUtils.lerp(headRef.current.rotation.z, targetRoll, k);
-    }
-
-    // 3. Eye pupil tracking + natural blink every ~3.4s
-    const px = THREE.MathUtils.clamp(pointerRef.current.x, -1, 1) * 0.032;
-    const py = THREE.MathUtils.clamp(pointerRef.current.y, -1, 1) * 0.025;
-    if (leftPupilRef.current && rightPupilRef.current) {
-      leftPupilRef.current.position.x = THREE.MathUtils.lerp(leftPupilRef.current.position.x, -0.115 + px, k * 1.5);
-      leftPupilRef.current.position.y = THREE.MathUtils.lerp(leftPupilRef.current.position.y, 0.04 + py, k * 1.5);
-      rightPupilRef.current.position.x = THREE.MathUtils.lerp(rightPupilRef.current.position.x, 0.115 + px, k * 1.5);
-      rightPupilRef.current.position.y = THREE.MathUtils.lerp(rightPupilRef.current.position.y, 0.04 + py, k * 1.5);
-    }
-
-    const blinkPhase = t % 3.4;
-    const isBlinking = blinkPhase > 3.24;
-    const lidScale = isBlinking ? 1 : 0.06;
-    if (leftLidRef.current && rightLidRef.current) {
-      leftLidRef.current.scale.y = THREE.MathUtils.lerp(leftLidRef.current.scale.y, lidScale, 0.45);
-      rightLidRef.current.scale.y = THREE.MathUtils.lerp(rightLidRef.current.scale.y, lidScale, 0.45);
-    }
-
-    // 4. Dynamic Eyebrows
-    if (leftBrowRef.current && rightBrowRef.current) {
-      let lRot = 0;
-      let rRot = 0;
-      let browY = 0.145;
-      if (mood === 'over_calories') {
-        lRot = -0.32;
-        rRot = 0.32;
-        browY = 0.125;
-      } else if (mood === 'weight_up') {
-        lRot = 0.22;
-        rRot = -0.22;
-        browY = 0.148;
-      } else if (mood === 'lazy_log') {
-        lRot = 0.05;
-        rRot = -0.2;
-        browY = 0.158;
-      } else {
-        lRot = 0.08;
-        rRot = -0.08;
-        browY = 0.16;
-      }
-      leftBrowRef.current.rotation.z = THREE.MathUtils.lerp(leftBrowRef.current.rotation.z, lRot, k);
-      rightBrowRef.current.rotation.z = THREE.MathUtils.lerp(rightBrowRef.current.rotation.z, rRot, k);
-      leftBrowRef.current.position.y = THREE.MathUtils.lerp(leftBrowRef.current.position.y, browY, k);
-      rightBrowRef.current.position.y = THREE.MathUtils.lerp(rightBrowRef.current.position.y, browY, k);
-    }
-
-    // 5. Real-time Lip-Sync Jaw Animation
-    if (jawRef.current) {
-      const openAmt = isSpeaking
-        ? 0.04 + Math.abs(Math.sin(t * 17 + syllablePulse * 0.9)) * 0.11
-        : mood === 'over_calories'
-          ? 0.03
-          : 0.015;
-      jawRef.current.position.y = THREE.MathUtils.lerp(jawRef.current.position.y, -0.145 - openAmt * 0.35, 0.4);
-      jawRef.current.scale.y = THREE.MathUtils.lerp(
-        jawRef.current.scale.y,
-        isSpeaking ? 0.8 + openAmt * 7.5 : 0.45,
-        0.4,
-      );
-    }
-
-    // 6. 4 Distinct Articulated Body Poses
-    if (
-      leftArmRef.current &&
-      leftForearmRef.current &&
-      rightArmRef.current &&
-      rightForearmRef.current
-    ) {
-      let laX = 0;
-      let laZ = 0.25;
-      let lfX = -0.25;
-      let lfZ = 0;
-      let raX = 0;
-      let raZ = -0.25;
-      let rfX = -0.25;
-      let rfZ = 0;
-
-      if (mood === 'over_calories') {
-        // Crossed angry arms across chest
-        laX = -0.65;
-        laZ = -0.55;
-        lfX = -1.15;
-        lfZ = -0.65;
-        raX = -0.65;
-        raZ = 0.55;
-        rfX = -1.15;
-        rfZ = 0.65;
-      } else if (mood === 'weight_up') {
-        // Hand-on-chin disappointment
-        laX = -0.45;
-        laZ = -0.35;
-        lfX = -0.9;
-        lfZ = -0.55;
-        raX = -1.15;
-        raZ = 0.25;
-        rfX = -1.55;
-        rfZ = 0.45;
-      } else if (mood === 'lazy_log') {
-        // Left hand on hip, right arm pointing impatiently forward
-        laX = 0.1;
-        laZ = 0.55;
-        lfX = -0.2;
-        lfZ = -0.95;
-        raX = -1.35 + Math.sin(t * 5) * 0.09;
-        raZ = -0.12;
-        rfX = -0.15;
-        rfZ = 0;
-      } else {
-        // Celebratory thumbs-up bounce
-        laX = 0.1;
-        laZ = 0.32;
-        lfX = -0.35;
-        lfZ = 0;
-        raX = -0.95 + Math.sin(t * 4.5) * 0.08;
-        raZ = -0.45;
-        rfX = -0.85;
-        rfZ = 0.15;
-      }
-
-      leftArmRef.current.rotation.x = THREE.MathUtils.lerp(leftArmRef.current.rotation.x, laX, k);
-      leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, laZ, k);
-      leftForearmRef.current.rotation.x = THREE.MathUtils.lerp(leftForearmRef.current.rotation.x, lfX, k);
-      leftForearmRef.current.rotation.z = THREE.MathUtils.lerp(leftForearmRef.current.rotation.z, lfZ, k);
-
-      rightArmRef.current.rotation.x = THREE.MathUtils.lerp(rightArmRef.current.rotation.x, raX, k);
-      rightArmRef.current.rotation.z = THREE.MathUtils.lerp(rightArmRef.current.rotation.z, raZ, k);
-      rightForearmRef.current.rotation.x = THREE.MathUtils.lerp(rightForearmRef.current.rotation.x, rfX, k);
-      rightForearmRef.current.rotation.z = THREE.MathUtils.lerp(rightForearmRef.current.rotation.z, rfZ, k);
-    }
-
-    if (thumbRef.current) {
-      const showThumb = mood === 'on_track' ? 1 : 0.01;
-      thumbRef.current.scale.setScalar(THREE.MathUtils.lerp(thumbRef.current.scale.x, showThumb, k));
-    }
-  });
-
-  return (
-    <group ref={rootRef} position={[0, -0.22, 0]}>
-      {/* Athletic Torso */}
-      <group ref={torsoRef} position={[0, 0.15, 0]}>
-        <RoundedBox args={[0.72, 0.82, 0.44]} radius={0.18} smoothness={4}>
-          <meshStandardMaterial color={appearance.outfitColor} roughness={0.42} metalness={0.08} />
-        </RoundedBox>
-        {/* Collar / Chest Accent */}
-        <mesh position={[0, 0.38, 0.03]}>
-          <torusGeometry args={[0.16, 0.045, 12, 24]} />
-          <meshStandardMaterial color="#FFFFFF" roughness={0.35} />
-        </mesh>
-        {/* Semantic Mood Chest Badge */}
-        <mesh position={[0.17, 0.16, 0.225]}>
-          <boxGeometry args={[0.12, 0.06, 0.02]} />
-          <meshStandardMaterial color={moodAccent} roughness={0.3} emissive={moodAccent} emissiveIntensity={0.25} />
-        </mesh>
-
-        {/* Optional Whistle Accessory */}
-        {appearance.accessory === 'whistle' && (
-          <group position={[0, 0.12, 0.24]}>
-            <mesh>
-              <cylinderGeometry args={[0.035, 0.035, 0.09, 14]} />
-              <meshStandardMaterial color="#E4E4E7" metalness={0.85} roughness={0.2} />
-            </mesh>
-            <mesh position={[0, 0.15, -0.02]}>
-              <torusGeometry args={[0.16, 0.012, 8, 24]} />
-              <meshStandardMaterial color="#18181B" roughness={0.7} />
-            </mesh>
-          </group>
-        )}
-
-        {/* Shorts & Legs */}
-        <group position={[0, -0.5, 0]}>
-          <RoundedBox args={[0.66, 0.26, 0.4]} radius={0.1} smoothness={3}>
-            <meshStandardMaterial color="#18181B" roughness={0.6} />
-          </RoundedBox>
-          {[-0.17, 0.17].map((lx, idx) => (
-            <group key={idx} position={[lx, -0.28, 0]}>
-              <mesh>
-                <capsuleGeometry args={[0.1, 0.26, 8, 12]} />
-                <meshStandardMaterial color={appearance.skinTone} roughness={0.55} />
-              </mesh>
-              <RoundedBox args={[0.18, 0.11, 0.28]} radius={0.04} position={[0, -0.22, 0.04]}>
-                <meshStandardMaterial color="#FFFFFF" roughness={0.4} />
-              </RoundedBox>
-            </group>
-          ))}
-        </group>
-
-        {/* Neck & Articulated Head */}
-        <mesh position={[0, 0.45, 0]}>
-          <cylinderGeometry args={[0.11, 0.13, 0.14, 16]} />
-          <meshStandardMaterial color={appearance.skinTone} roughness={0.55} />
-        </mesh>
-
-        <group ref={headRef} position={[0, 0.78, 0]}>
-          {/* Head sphere/rounded box */}
-          <RoundedBox args={[0.62, 0.58, 0.56]} radius={0.24} smoothness={5}>
-            <meshStandardMaterial color={appearance.skinTone} roughness={0.52} />
-          </RoundedBox>
-
-          {/* Ears */}
-          {[-0.32, 0.32].map((ex, i) => (
-            <mesh key={i} position={[ex, -0.02, 0]}>
-              <sphereGeometry args={[0.075, 12, 12]} />
-              <meshStandardMaterial color={appearance.skinTone} roughness={0.55} />
-            </mesh>
-          ))}
-
-          {/* Hair Cap + Top Volume */}
-          <group position={[0, 0.16, -0.02]}>
-            <RoundedBox args={[0.65, 0.32, 0.58]} radius={0.15} smoothness={4}>
-              <meshStandardMaterial color={appearance.hairColor} roughness={0.65} />
-            </RoundedBox>
-            <RoundedBox
-              args={[0.42, 0.16, 0.34]}
-              radius={0.07}
-              position={[0.04, 0.16, 0.12]}
-              rotation={[-0.18, 0, -0.08]}
-            >
-              <meshStandardMaterial color={appearance.hairColor} roughness={0.6} />
-            </RoundedBox>
-          </group>
-
-          {/* Optional Headband */}
-          {appearance.accessory === 'headband' && (
-            <RoundedBox args={[0.66, 0.09, 0.6]} radius={0.04} position={[0, 0.15, 0]}>
-              <meshStandardMaterial color={moodAccent} roughness={0.45} />
-            </RoundedBox>
-          )}
-
-          {/* Optional Glasses */}
-          {appearance.accessory === 'glasses' && (
-            <group position={[0, 0.04, 0.29]}>
-              {[-0.115, 0.115].map((gx, idx) => (
-                <mesh key={idx} position={[gx, 0, 0]}>
-                  <torusGeometry args={[0.085, 0.014, 10, 20]} />
-                  <meshStandardMaterial color="#18181B" metalness={0.6} roughness={0.25} />
-                </mesh>
-              ))}
-              <mesh position={[0, 0.01, 0]}>
-                <boxGeometry args={[0.07, 0.015, 0.015]} />
-                <meshStandardMaterial color="#18181B" metalness={0.6} roughness={0.25} />
-              </mesh>
-            </group>
-          )}
-
-          {/* 3D Eyes (Sclera + Tracking Pupils + Blinking Eyelids) */}
-          {[-0.115, 0.115].map((ex, idx) => (
-            <mesh key={`sclera-${idx}`} position={[ex, 0.04, 0.255]}>
-              <sphereGeometry args={[0.068, 16, 16]} />
-              <meshStandardMaterial color="#FFFFFF" roughness={0.2} />
-            </mesh>
-          ))}
-          <mesh ref={leftPupilRef} position={[-0.115, 0.04, 0.305]}>
-            <sphereGeometry args={[0.036, 14, 14]} />
-            <meshStandardMaterial color="#111827" roughness={0.15} />
-          </mesh>
-          <mesh ref={rightPupilRef} position={[0.115, 0.04, 0.305]}>
-            <sphereGeometry args={[0.036, 14, 14]} />
-            <meshStandardMaterial color="#111827" roughness={0.15} />
-          </mesh>
-          <mesh ref={leftLidRef} position={[-0.115, 0.055, 0.285]} scale={[1, 0.06, 1]}>
-            <boxGeometry args={[0.135, 0.12, 0.06]} />
-            <meshStandardMaterial color={appearance.skinTone} roughness={0.55} />
-          </mesh>
-          <mesh ref={rightLidRef} position={[0.115, 0.055, 0.285]} scale={[1, 0.06, 1]}>
-            <boxGeometry args={[0.135, 0.12, 0.06]} />
-            <meshStandardMaterial color={appearance.skinTone} roughness={0.55} />
-          </mesh>
-
-          {/* Expressive Eyebrows */}
-          <mesh ref={leftBrowRef} position={[-0.115, 0.145, 0.285]}>
-            <boxGeometry args={[0.12, 0.028, 0.03]} />
-            <meshStandardMaterial color={appearance.hairColor} roughness={0.6} />
-          </mesh>
-          <mesh ref={rightBrowRef} position={[0.115, 0.145, 0.285]}>
-            <boxGeometry args={[0.12, 0.028, 0.03]} />
-            <meshStandardMaterial color={appearance.hairColor} roughness={0.6} />
-          </mesh>
-
-          {/* Nose */}
-          <mesh position={[0, -0.03, 0.29]}>
-            <sphereGeometry args={[0.038, 12, 12]} />
-            <meshStandardMaterial color={appearance.skinTone} roughness={0.55} />
-          </mesh>
-
-          {/* Articulated Mouth / Jaw for Real-Time Lip-Sync */}
-          <group ref={jawRef} position={[0, -0.145, 0.275]}>
-            <RoundedBox args={[0.15, 0.065, 0.045]} radius={0.022}>
-              <meshStandardMaterial color="#7F1D1D" roughness={0.4} />
-            </RoundedBox>
-            <mesh position={[0, 0.015, 0.018]}>
-              <boxGeometry args={[0.11, 0.018, 0.015]} />
-              <meshStandardMaterial color="#FFFFFF" roughness={0.2} />
-            </mesh>
-          </group>
-        </group>
-
-        {/* Left Articulated Arm */}
-        <group ref={leftArmRef} position={[-0.44, 0.25, 0]}>
-          <mesh position={[0, -0.14, 0]}>
-            <capsuleGeometry args={[0.085, 0.22, 8, 12]} />
-            <meshStandardMaterial color={appearance.outfitColor} roughness={0.45} />
-          </mesh>
-          <group ref={leftForearmRef} position={[0, -0.32, 0]}>
-            <mesh position={[0, -0.12, 0]}>
-              <capsuleGeometry args={[0.072, 0.2, 8, 12]} />
-              <meshStandardMaterial color={appearance.skinTone} roughness={0.55} />
-            </mesh>
-            <mesh position={[0, -0.25, 0]}>
-              <sphereGeometry args={[0.085, 12, 12]} />
-              <meshStandardMaterial color={appearance.skinTone} roughness={0.55} />
-            </mesh>
-          </group>
-        </group>
-
-        {/* Right Articulated Arm (with Thumbs-Up Pose Support) */}
-        <group ref={rightArmRef} position={[0.44, 0.25, 0]}>
-          <mesh position={[0, -0.14, 0]}>
-            <capsuleGeometry args={[0.085, 0.22, 8, 12]} />
-            <meshStandardMaterial color={appearance.outfitColor} roughness={0.45} />
-          </mesh>
-          <group ref={rightForearmRef} position={[0, -0.32, 0]}>
-            <mesh position={[0, -0.12, 0]}>
-              <capsuleGeometry args={[0.072, 0.2, 8, 12]} />
-              <meshStandardMaterial color={appearance.skinTone} roughness={0.55} />
-            </mesh>
-            <group position={[0, -0.25, 0]}>
-              <mesh>
-                <sphereGeometry args={[0.088, 12, 12]} />
-                <meshStandardMaterial color={appearance.skinTone} roughness={0.55} />
-              </mesh>
-              <mesh ref={thumbRef} position={[-0.03, 0.1, 0.04]} rotation={[0, 0, 0.2]}>
-                <capsuleGeometry args={[0.028, 0.07, 6, 10]} />
-                <meshStandardMaterial color={appearance.skinTone} roughness={0.55} />
-              </mesh>
-            </group>
-          </group>
-        </group>
-      </group>
-    </group>
-  );
-}
-
-export function CoachCharacter3D({
-  mood,
-  phrase,
-  appearance,
+  phrases,
+  voiceGender = 'female',
+  globalCoach,
   customGlbUrl,
-  speechTriggerKey = 0,
-  darkMode = false,
+  overrideScale,
+  overrideYOffset,
+  compact = false,
+  darkMode = true,
 }: CoachCharacter3DProps) {
-  const resolvedAppearance = appearance || DEFAULT_COACH_APPEARANCE;
-  const pointerRef = useRef({ x: 0, y: 0 });
-  const stopSpeechRef = useRef<(() => void) | null>(null);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [syllablePulse, setSyllablePulse] = useState(0);
+  const safeAppearance = appearance || DEFAULT_COACH_APPEARANCE;
+  const safePhrases = phrases || DEFAULT_COACH_PHRASES;
+  const meta = MOOD_META[mood];
 
-  const handleSpeak = useCallback(
-    (textToSpeak?: string) => {
-      const target = (textToSpeak ?? phrase).trim();
-      if (!target) return;
-      stopSpeechRef.current?.();
-      stopSpeechRef.current = speakCoachPhrase(target, {
-        onStart: () => setIsSpeaking(true),
-        onSyllable: () => setSyllablePulse((p) => p + 1),
-        onEnd: () => setIsSpeaking(false),
-      });
-    },
-    [phrase],
-  );
+  const [phraseIndex, setPhraseIndex] = useState(0);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isLoadingVoice, setIsLoadingVoice] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const pointerRef = useRef({ x: 0, y: 0 });
+
+  const moodPhrases: CoachPhraseEntry[] = useMemo(() => {
+    const list = safePhrases[mood];
+    return Array.isArray(list) && list.length > 0 ? list : DEFAULT_COACH_PHRASES[mood];
+  }, [safePhrases, mood]);
+
+  const currentEntry = moodPhrases[phraseIndex % moodPhrases.length] || moodPhrases[0];
+
+  const activeGlbUrl = globalCoach?.glb_url || customGlbUrl || null;
+  const activeScale =
+    overrideScale !== null && overrideScale !== undefined
+      ? overrideScale
+      : globalCoach?.glb_url
+        ? globalCoach.model_scale
+        : 1.0;
+  const activeYOffset =
+    overrideYOffset !== null && overrideYOffset !== undefined
+      ? overrideYOffset
+      : globalCoach?.glb_url
+        ? globalCoach.model_y_offset
+        : 0.0;
 
   useEffect(() => {
-    if (speechTriggerKey > 0) {
-      handleSpeak();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [speechTriggerKey]);
+    setPhraseIndex(0);
+  }, [mood]);
 
   useEffect(() => {
     return () => {
-      stopSpeechRef.current?.();
+      coachVoiceEngine.stop();
     };
   }, []);
 
-  function onPointerMove(e: PointerEvent<HTMLDivElement>) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    pointerRef.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    pointerRef.current.y = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
-  }
+  const handleToggleMute = () => {
+    if (!muted) {
+      coachVoiceEngine.stop();
+      setIsSpeaking(false);
+      setIsLoadingVoice(false);
+    }
+    setMuted((m) => !m);
+  };
 
-  function onPointerLeave() {
+  const speakPhrase = useCallback(
+    async (entry: CoachPhraseEntry) => {
+      setVoiceError(null);
+      if (muted) return;
+      setIsLoadingVoice(true);
+      await coachVoiceEngine.speak({
+        text: entry.text,
+        audioUrl: entry.audioUrl || null,
+        voiceGender,
+        onStart: () => {
+          setIsLoadingVoice(false);
+          setIsSpeaking(true);
+        },
+        onEnd: () => {
+          setIsLoadingVoice(false);
+          setIsSpeaking(false);
+        },
+        onError: (msg) => {
+          setIsLoadingVoice(false);
+          setIsSpeaking(false);
+          setVoiceError(msg);
+        },
+      });
+    },
+    [muted, voiceGender],
+  );
+
+  const handleTriggerSpeak = () => {
+    if (isSpeaking || isLoadingVoice) {
+      coachVoiceEngine.stop();
+      setIsSpeaking(false);
+      setIsLoadingVoice(false);
+      return;
+    }
+    const nextIdx = (phraseIndex + 1) % moodPhrases.length;
+    setPhraseIndex(nextIdx);
+    const chosen = moodPhrases[nextIdx] || currentEntry;
+    if (chosen) {
+      void speakPhrase(chosen);
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+    pointerRef.current.x = THREE.MathUtils.clamp(nx, -1, 1);
+    pointerRef.current.y = THREE.MathUtils.clamp(ny, -1, 1);
+  };
+
+  const handlePointerLeave = () => {
     pointerRef.current.x = 0;
     pointerRef.current.y = 0;
-  }
-
-  const moodMeta =
-    mood === 'over_calories'
-      ? { dot: 'bg-[#F43F5E]', label: 'Vượt calo' }
-      : mood === 'weight_up'
-        ? { dot: 'bg-[#F59E0B]', label: 'Cân nhích' }
-        : mood === 'lazy_log'
-          ? { dot: 'bg-[#F59E0B]', label: 'Nhắc ghi' }
-          : { dot: 'bg-[#10B981]', label: 'Chuẩn hướng' };
+  };
 
   return (
     <div
-      onPointerMove={onPointerMove}
-      onPointerLeave={onPointerLeave}
-      className="relative flex flex-col justify-between h-full min-h-[250px] select-none"
+      className={`relative flex flex-col justify-between overflow-hidden rounded-[22px] border transition-colors ${
+        darkMode
+          ? 'border-white/[0.07] bg-[#111114]'
+          : 'border-zinc-200/80 bg-white'
+      } ${compact ? 'h-[248px] p-3' : 'h-full min-h-[296px] p-3.5'}`}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
     >
-      {/* Top Status + Speak Pill */}
-      <div className="flex items-center justify-between gap-2 z-10">
-        <span className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/[0.04] dark:bg-white/[0.06] text-[10px] font-semibold uppercase tracking-wider text-[#52525B] dark:text-[#A1A1AA]">
-          <span className={`w-1.5 h-1.5 rounded-full ${moodMeta.dot}`} />
-          {moodMeta.label}
-        </span>
-        <button
-          type="button"
-          onClick={() => handleSpeak()}
-          className={`h-7 px-2.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 transition ${
-            isSpeaking
-              ? 'bg-[#10B981] text-white'
-              : 'bg-black/[0.06] dark:bg-white/[0.08] text-[#18181B] dark:text-[#F4F4F5] hover:bg-black/10 dark:hover:bg-white/15'
-          }`}
+      {/* Top status & controls */}
+      <div className="relative z-10 flex items-center justify-between gap-2">
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${meta.badgeClass}`}
         >
-          <Volume2 className="w-3 h-3" />
-          Nói
-        </button>
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              isSpeaking ? 'animate-ping' : ''
+            }`}
+            style={{ backgroundColor: meta.rimColor }}
+          />
+          {meta.label}
+        </span>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleToggleMute}
+            aria-label={muted ? 'Bật tiếng Coach' : 'Tắt tiếng Coach'}
+            className={`flex h-7 w-7 items-center justify-center rounded-full border transition ${
+              darkMode
+                ? 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'
+                : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100'
+            }`}
+          >
+            {muted ? <VolumeX className="h-3.5 w-3.5 text-rose-500" /> : <Volume2 className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleTriggerSpeak}
+            disabled={muted}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold transition active:scale-95 disabled:opacity-40 ${
+              isSpeaking
+                ? 'bg-emerald-500 text-white shadow-sm shadow-emerald-500/30'
+                : darkMode
+                  ? 'border border-white/10 bg-white/10 text-zinc-100 hover:bg-white/15'
+                  : 'border border-zinc-200 bg-zinc-100 text-zinc-800 hover:bg-zinc-200'
+            }`}
+          >
+            {isLoadingVoice ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5" />
+            )}
+            {isLoadingVoice ? 'Đang nói...' : isSpeaking ? 'Dừng' : '🔊 Nói'}
+          </button>
+        </div>
       </div>
 
       {/* 3D WebGL Stage */}
       <div
-        onClick={() => handleSpeak()}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') handleSpeak();
-        }}
-        aria-label="Huấn luyện viên 3D"
-        className="relative w-full h-[175px] cursor-pointer"
+        onClick={handleTriggerSpeak}
+        className={`relative w-full flex-1 cursor-pointer select-none ${
+          compact ? 'min-h-[145px]' : 'min-h-[180px]'
+        }`}
+        title="Chạm để Coach nhắc nhở bằng giọng tiếng Việt"
       >
+        <div
+          className="pointer-events-none absolute inset-x-8 top-4 bottom-4 rounded-full opacity-20 blur-2xl"
+          style={{
+            background: `radial-gradient(circle, ${meta.rimColor} 0%, transparent 70%)`,
+          }}
+        />
         <CanvasErrorBoundary
           fallback={
-            <div className="w-full h-full flex items-center justify-center text-xs text-[#71717A]">
-              Coach 3D sẵn sàng
+            <div className="flex h-full items-center justify-center text-xs text-zinc-500">
+              Không thể tải khung 3D — thử đặt lại model mặc định.
             </div>
           }
         >
           <Canvas
-            dpr={[1, 2]}
-            camera={{ position: [0, 0.35, 3.15], fov: 36 }}
+            dpr={[1, 1.5]}
+            camera={{ position: [0, 0.45, 3.05], fov: 36 }}
             gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
           >
-            <ambientLight intensity={darkMode ? 0.55 : 0.75} />
-            <directionalLight position={[2.5, 4, 3]} intensity={1.15} color="#FFFBEB" />
-            <directionalLight position={[-3, 2, -2]} intensity={0.85} color="#38BDF8" />
-            <pointLight position={[0, 1.5, -2.2]} intensity={1.3} color="#10B981" />
-
-            <Suspense fallback={null}>
-              <Environment preset="city" />
-              {customGlbUrl ? (
-                <CanvasErrorBoundary
-                  fallback={
-                    <SculptedTrainerMesh
-                      mood={mood}
-                      appearance={resolvedAppearance}
-                      isSpeaking={isSpeaking}
-                      syllablePulse={syllablePulse}
-                      pointerRef={pointerRef}
-                    />
-                  }
-                >
-                  <CustomGlbModel url={customGlbUrl} mood={mood} isSpeaking={isSpeaking} />
-                </CanvasErrorBoundary>
+            <ambientLight intensity={0.75} />
+            <directionalLight position={[2.5, 4, 3]} intensity={1.35} castShadow />
+            <directionalLight position={[-2.5, 2, -2]} intensity={0.85} color={meta.rimColor} />
+            <Suspense
+              fallback={
+                <SculptedTrainerMesh
+                  mood={mood}
+                  appearance={safeAppearance}
+                  pointerRef={pointerRef}
+                />
+              }
+            >
+              <Environment preset="studio" />
+              {activeGlbUrl ? (
+                <CustomGlbModel
+                  key={activeGlbUrl}
+                  url={activeGlbUrl}
+                  mood={mood}
+                  modelScale={activeScale}
+                  modelYOffset={activeYOffset}
+                  pointerRef={pointerRef}
+                />
               ) : (
                 <SculptedTrainerMesh
                   mood={mood}
-                  appearance={resolvedAppearance}
-                  isSpeaking={isSpeaking}
-                  syllablePulse={syllablePulse}
+                  appearance={safeAppearance}
                   pointerRef={pointerRef}
                 />
               )}
-              <ContactShadows
-                position={[0, -0.78, 0]}
-                opacity={darkMode ? 0.45 : 0.28}
-                scale={2.6}
-                blur={2.2}
-                far={1.5}
-              />
             </Suspense>
+            <ContactShadows position={[0, -0.92, 0]} opacity={0.35} scale={3.2} blur={2.4} />
           </Canvas>
         </CanvasErrorBoundary>
       </div>
 
-      {/* Crisp Speech Bubble */}
+      {/* Speech subtitle bubble */}
       <div
-        onClick={() => handleSpeak()}
-        className="rounded-xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.07] px-3 py-2 text-xs leading-snug text-[#27272A] dark:text-[#E4E4E7] cursor-pointer"
+        className={`relative z-10 rounded-xl border px-3 py-2 text-[12px] leading-snug ${
+          darkMode
+            ? 'border-white/[0.08] bg-zinc-900/90 text-zinc-200'
+            : 'border-zinc-200 bg-zinc-50 text-zinc-700'
+        }`}
       >
-        &ldquo;{phrase}&rdquo;
+        <p className="line-clamp-2 font-medium">&ldquo;{currentEntry?.text}&rdquo;</p>
+        {voiceError && (
+          <p className="mt-1 text-[10px] font-medium text-rose-500">{voiceError}</p>
+        )}
       </div>
     </div>
   );

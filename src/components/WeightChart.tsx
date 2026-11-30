@@ -10,7 +10,9 @@ interface WeightChartProps {
 export function WeightChart({ logs, targetWeightKg }: WeightChartProps) {
   if (logs.length === 0) return null;
 
-  const chronological = [...logs].slice(0, 14).reverse();
+  const chronological = [...logs]
+    .sort((a, b) => a.recorded_at.localeCompare(b.recorded_at))
+    .slice(-14);
   const weights = chronological.map((l) => l.weight_kg);
   if (targetWeightKg && targetWeightKg > 0) {
     weights.push(targetWeightKg);

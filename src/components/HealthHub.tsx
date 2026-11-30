@@ -1,21 +1,33 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
 import { useRouter } from 'next/navigation';
 import useSWR from 'swr';
 import {
   ArrowLeft,
   Camera,
+  Check,
   ChevronLeft,
   ChevronRight,
   Droplets,
   Flame,
+  Loader2,
   LogOut,
   Moon,
+  Pencil,
   Plus,
   Scale,
   Settings,
+  Sparkles,
   Sun,
   Trash2,
   Utensils,
@@ -30,9 +42,13 @@ import {
   SAFE_DAILY_CALORIE_FLOOR,
 } from '@/lib/healthCalc';
 import {
+  DEFAULT_COACH_APPEARANCE,
   DEFAULT_COACH_PHRASES,
+  DEFAULT_GLOBAL_COACH_CONFIG,
   type ActivityLevel,
+  type CalorieLogItem,
   type CoachMood,
+  type FrequentMealItem,
   type HealthBootstrapPayload,
   type HealthGender,
 } from '@/lib/healthTypes';
@@ -45,17 +61,14 @@ import { HealthConsentModal } from './HealthConsentModal';
 import { LoginScreen } from './LoginScreen';
 import { WeightChart } from './WeightChart';
 
-const CoachCharacter3D = dynamic(
-  () => import('./CoachCharacter3D').then((m) => m.CoachCharacter3D),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="h-[250px] flex items-center justify-center text-xs text-[#71717A]">
-        Đang tải Coach 3D...
-      </div>
-    ),
-  },
-);
+const CoachCharacter3D = dynamic(() => import('./CoachCharacter3D'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-[296px] items-center justify-center rounded-[22px] border border-white/[0.07] bg-[#111114] text-xs text-zinc-500">
+      Đang tải Coach 3D...
+    </div>
+  ),
+});
 
 async function healthFetcher(url: string): Promise<HealthBootstrapPayload | null> {
   const res = await fetch(url, { cache: 'no-store' });
@@ -74,1431 +87,1996 @@ async function healthFetcher(url: string): Promise<HealthBootstrapPayload | null
   return payload;
 }
 
-type QuickPreset = {
-  title: string;
-  calories: number;
-  protein_g?: number;
-  carbs_g?: number;
-  fat_g?: number;
-};
-
-const QUICK_FOOD_PRESETS: QuickPreset[] = [
-  { title: 'Cơm trắng (1 chén)', calories: 200, protein_g: 4, carbs_g: 44, fat_g: 0 },
-  { title: 'Phở bò', calories: 450, protein_g: 25, carbs_g: 55, fat_g: 12 },
-  { title: 'Trứng luộc (1 quả)', calories: 75, protein_g: 6, carbs_g: 1, fat_g: 5 },
-  { title: 'Ức gà 150g', calories: 245, protein_g: 46, carbs_g: 0, fat_g: 5 },
+const DEFAULT_QUICK_MEALS: FrequentMealItem[] = [
+  { title: 'Cơm trắng (1 chén)', calories: 200, protein_g: 4, carbs_g: 44, fat_g: 0, count: 0 },
+  { title: 'Phở bò', calories: 450, protein_g: 25, carbs_g: 55, fat_g: 12, count: 0 },
+  { title: 'Trứng luộc (1 quả)', calories: 75, protein_g: 6, carbs_g: 1, fat_g: 5, count: 0 },
+  { title: 'Ức gà 150g', calories: 245, protein_g: 46, carbs_g: 0, fat_g: 5, count: 0 },
+  { title: 'Cà phê sữa đá', calories: 160, protein_g: 3, carbs_g: 24, fat_g: 5, count: 0 },
 ];
 
-const QUICK_BURN_PRESETS: QuickPreset[] = [
+const QUICK_BURN_PRESETS = [
   { title: 'Đi bộ 30p', calories: 130 },
   { title: 'Chạy bộ 30p', calories: 280 },
   { title: 'Tập tạ 45p', calories: 220 },
   { title: 'Đạp xe 30p', calories: 240 },
 ];
 
-function formatShortTime(iso: string): string {
-  const vn = formatIsoToVn(iso);
-  const parts = vn.split(' ');
-  return parts.length >= 2 ? parts[1].slice(0, 5) : vn;
+function formatDateLabel(dateStr: string, todayStr: string): string {
+  if (!dateStr || dateStr === todayStr) return 'Hôm nay';
+  const yesterday = addDaysToVnDateStr(todayStr, -1);
+  if (dateStr === yesterday) return 'Hôm qua';
+  const [, m, d] = dateStr.split('-');
+  return `${d}/${m}`;
 }
 
-function formatDateBadge(dateStr: string, todayStr: string): string {
-  if (dateStr === todayStr) return 'Hôm nay';
-  const yest = addDaysToVnDateStr(todayStr, -1);
-  if (dateStr === yest) return 'Hôm qua';
-  const [, mm, dd] = dateStr.split('-');
-  return `${dd}/${mm}`;
-}
-
-export function HealthHub({ initialAuthed }: { initialAuthed: boolean }) {
+export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean }) {
   const router = useRouter();
-  const [authed, setAuthed] = useState(initialAuthed);
-  const [checkingSession, setCheckingSession] = useState(!initialAuthed);
-  const [darkMode, setDarkMode] = useState(false);
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string>('');
+  const [darkMode, setDarkMode] = useState<boolean>(true);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [authed, setAuthed] = useState<boolean>(initialAuthed);
 
-  const fileRef = useRef<HTMLInputElement | null>(null);
-  const [consentSaving, setConsentSaving] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'metrics' | 'coach'>('metrics');
-  const [manualOpen, setManualOpen] = useState(false);
-  const [manualType, setManualType] = useState<'intake' | 'burn'>('intake');
-  const [weightFormOpen, setWeightFormOpen] = useState(false);
-  const [speechTriggerKey, setSpeechTriggerKey] = useState(0);
+  const swrKey = selectedDate
+    ? `/api/health/bootstrap?date=${encodeURIComponent(selectedDate)}`
+    : '/api/health/bootstrap';
 
-  // AI scan confirm sheet state
-  const [scanningAi, setScanningAi] = useState(false);
-  const [scanError, setScanError] = useState<string | null>(null);
-  const [aiDraft, setAiDraft] = useState<{
-    dish_name: string;
-    estimated_grams: string;
-    calories: string;
-    protein_g: string;
-    carbs_g: string;
-    fat_g: string;
-    previewUrl: string | null;
-    storagePath: string | null;
-  } | null>(null);
-
-  // Manual entry state
-  const [manTitle, setManTitle] = useState('');
-  const [manCal, setManCal] = useState('');
-  const [manP, setManP] = useState('0');
-  const [manC, setManC] = useState('0');
-  const [manF, setManF] = useState('0');
-  const [savingEntry, setSavingEntry] = useState(false);
-
-  // Quick weight input
-  const [weightInput, setWeightInput] = useState('');
-  const [savingWeight, setSavingWeight] = useState(false);
-
-  // Settings metrics form state
-  const [heightCm, setHeightCm] = useState('168');
-  const [curWeight, setCurWeight] = useState('62');
-  const [targetWeight, setTargetWeight] = useState('58');
-  const [age, setAge] = useState('26');
-  const [gender, setGender] = useState<HealthGender>('male');
-  const [activity, setActivity] = useState<ActivityLevel>('moderate');
-  const [goalInput, setGoalInput] = useState('');
-  const [rolloverOn, setRolloverOn] = useState(true);
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [confirmWipe, setConfirmWipe] = useState(false);
-  const [wiping, setWiping] = useState(false);
-
-  const bootstrapUrl = authed
-    ? selectedDate
-      ? `/api/health/bootstrap?date=${encodeURIComponent(selectedDate)}`
-      : '/api/health/bootstrap'
-    : null;
-
-  const { data, isLoading, mutate } = useSWR<HealthBootstrapPayload | null>(
-    bootstrapUrl,
+  const { data, error, isLoading, mutate } = useSWR<HealthBootstrapPayload | null>(
+    authed ? swrKey : null,
     healthFetcher,
     {
       revalidateOnFocus: true,
-      keepPreviousData: true,
-      onError: (err) => {
-        if ((err as { status?: number })?.status === 401) {
-          setAuthed(false);
-        }
-      },
+      shouldRetryOnError: false,
     },
   );
 
+  // Sync theme with document root
   useEffect(() => {
-    const saved = localStorage.getItem('hct_dark');
-    if (saved === '1') setDarkMode(true);
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('tw-health-theme') : null;
+    if (saved === 'light') setDarkMode(false);
+    else if (saved === 'dark') setDarkMode(true);
+  }, []);
 
-    if (!initialAuthed) {
-      let active = true;
-      fetch('/api/auth/session', { cache: 'no-store' })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((json) => {
-          if (active && json?.authed) {
-            setAuthed(true);
-          }
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          if (active) setCheckingSession(false);
-        });
-      return () => {
-        active = false;
-      };
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', darkMode);
+      localStorage.setItem('tw-health-theme', darkMode ? 'dark' : 'light');
     }
-    setCheckingSession(false);
-  }, [initialAuthed]);
+  }, [darkMode]);
+
+  const showToast = useCallback((type: 'ok' | 'err', text: string) => {
+    setToast({ type, text });
+  }, []);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', darkMode);
-    localStorage.setItem('hct_dark', darkMode ? '1' : '0');
-  }, [darkMode]);
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Consent state
+  const [acceptingConsent, setAcceptingConsent] = useState(false);
+
+  // Modals
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'body' | 'coach'>('body');
+  const [manualModal, setManualModal] = useState<'intake' | 'burn' | 'weight' | null>(null);
+  const [scanOpen, setScanOpen] = useState(false);
+
+  // Inline edits (daily goal, target weight, latest weight, timeline rows)
+  const [editingGoal, setEditingGoal] = useState(false);
+  const [goalDraft, setGoalDraft] = useState('');
+  const [editingTargetWeight, setEditingTargetWeight] = useState(false);
+  const [targetWeightDraft, setTargetWeightDraft] = useState('');
+  const [editingWeightId, setEditingWeightId] = useState<string | null>(null);
+  const [weightInlineDraft, setWeightInlineDraft] = useState('');
+
+  const [editingLogId, setEditingLogId] = useState<string | null>(null);
+  const [logDraft, setLogDraft] = useState({
+    title: '',
+    calories: '',
+    protein_g: '',
+    carbs_g: '',
+    fat_g: '',
+  });
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+
+  // Manual entry form
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualKcal, setManualKcal] = useState('');
+  const [manualP, setManualP] = useState('');
+  const [manualC, setManualC] = useState('');
+  const [manualF, setManualF] = useState('');
+  const [manualWeight, setManualWeight] = useState('');
+
+  // AI Meal Scanner form
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [scanPreviewUrl, setScanPreviewUrl] = useState<string | null>(null);
+  const [scanStoragePath, setScanStoragePath] = useState<string | null>(null);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanResult, setScanResult] = useState<{
+    dish_name: string;
+    estimated_grams: number;
+    calories: number;
+    protein_g: number;
+    carbs_g: number;
+    fat_g: number;
+  } | null>(null);
+
+  // Body profile settings form
+  const [heightCm, setHeightCm] = useState('168');
+  const [curWeight, setCurWeight] = useState('65');
+  const [targetWeight, setTargetWeight] = useState('60');
+  const [age, setAge] = useState('26');
+  const [gender, setGender] = useState<HealthGender>('male');
+  const [activityLevel, setActivityLevel] = useState<ActivityLevel>('light');
+  const [customGoal, setCustomGoal] = useState('');
+  const [rolloverEnabled, setRolloverEnabled] = useState(true);
+  const [savingBody, setSavingBody] = useState(false);
+  const [wiping, setWiping] = useState(false);
 
   useEffect(() => {
     const p = data?.profile;
     if (!p) return;
     if (p.height_cm) setHeightCm(String(p.height_cm));
-    if (p.current_weight_kg) {
-      setCurWeight(String(p.current_weight_kg));
-      setWeightInput((prev) => prev || String(p.current_weight_kg));
-    }
+    if (p.current_weight_kg) setCurWeight(String(p.current_weight_kg));
     if (p.target_weight_kg) setTargetWeight(String(p.target_weight_kg));
     if (p.age) setAge(String(p.age));
     if (p.gender) setGender(p.gender);
-    if (p.activity_level) setActivity(p.activity_level);
-    if (p.daily_calorie_goal) setGoalInput(String(p.daily_calorie_goal));
-    setRolloverOn(p.rollover_enabled);
+    if (p.activity_level) setActivityLevel(p.activity_level);
+    if (p.daily_calorie_goal) setCustomGoal(String(p.daily_calorie_goal));
+    setRolloverEnabled(p.rollover_enabled ?? true);
   }, [data?.profile]);
 
-  const previewTdee = useMemo(() => {
-    const w = Number(curWeight || 0);
-    const h = Number(heightCm || 0);
-    const a = Number(age || 25);
-    return computeTdee(w, h, a, gender, activity);
-  }, [curWeight, heightCm, age, gender, activity]);
+  const effectiveDate = data?.selectedDate || selectedDate || data?.todayDate || '';
+  const todayDate = data?.todayDate || '';
+  const isToday = !effectiveDate || effectiveDate === todayDate;
 
-  const previewBmr = useMemo(
-    () => computeBmrMifflin(Number(curWeight || 0), Number(heightCm || 0), Number(age || 25), gender),
-    [curWeight, heightCm, age, gender],
-  );
+  // Derived metrics
+  const latestWeightLog = useMemo(() => {
+    const logs = data?.weightLogs || [];
+    return logs.length > 0 ? logs[logs.length - 1] : null;
+  }, [data?.weightLogs]);
 
-  const previewSuggestedGoal = useMemo(
-    () =>
-      computeSuggestedCalorieGoal(
-        previewTdee,
-        Number(curWeight || 0),
-        Number(targetWeight || 0),
-      ),
-    [previewTdee, curWeight, targetWeight],
-  );
+  const prevWeightLog = useMemo(() => {
+    const logs = data?.weightLogs || [];
+    return logs.length > 1 ? logs[logs.length - 2] : null;
+  }, [data?.weightLogs]);
 
-  const coachState = useMemo<{ mood: CoachMood; phrase: string }>(() => {
-    const dict = data?.profile?.coach_phrases || DEFAULT_COACH_PHRASES;
-    let mood: CoachMood = 'on_track';
+  const currentWeightKg =
+    latestWeightLog?.weight_kg ?? data?.profile?.current_weight_kg ?? null;
+  const targetWeightKg = data?.profile?.target_weight_kg ?? null;
+  const profileHeightCm = data?.profile?.height_cm ?? 165;
 
-    if (data) {
-      const weightIncreased =
-        data.weightLogs.length >= 2 &&
-        data.weightLogs[0].weight_kg > data.weightLogs[1].weight_kg + 0.05;
+  const bmiInfo = useMemo(() => {
+    if (!currentWeightKg) return null;
+    return computeBmi(currentWeightKg, profileHeightCm);
+  }, [currentWeightKg, profileHeightCm]);
 
-      if (data.remainingKcal < 0) {
-        mood = 'over_calories';
-      } else if (weightIncreased) {
-        mood = 'weight_up';
-      } else if (data.selectedDate === data.todayDate && data.todayCalorieLogs.length === 0) {
-        mood = 'lazy_log';
+  const effectiveGoal = data?.effectiveDailyGoal ?? 1800;
+  const intakeKcal = data?.todayIntakeKcal ?? 0;
+  const burnKcal = data?.todayBurnKcal ?? 0;
+  const rolloverDeduction = data?.rolloverDeduction ?? 0;
+  const remainingKcal = data?.remainingKcal ?? effectiveGoal;
+  const netKcal = Math.max(0, intakeKcal - burnKcal);
+  const progressRatio = effectiveGoal > 0 ? netKcal / effectiveGoal : 0;
+
+  const statusTone: 'emerald' | 'amber' | 'crimson' =
+    remainingKcal < 0 ? 'crimson' : progressRatio >= 0.85 ? 'amber' : 'emerald';
+
+  const ringColor =
+    statusTone === 'crimson' ? '#F43F5E' : statusTone === 'amber' ? '#F59E0B' : '#10B981';
+
+  const coachMood: CoachMood = useMemo(() => {
+    if (remainingKcal < 0) return 'over_calories';
+    if (
+      latestWeightLog &&
+      prevWeightLog &&
+      latestWeightLog.weight_kg > prevWeightLog.weight_kg + 0.15
+    ) {
+      return 'weight_up';
+    }
+    if (intakeKcal === 0) return 'lazy_log';
+    return 'on_track';
+  }, [remainingKcal, latestWeightLog, prevWeightLog, intakeKcal]);
+
+  // Macro targets (30% P, 45% C, 25% F)
+  const macroTargets = useMemo(() => {
+    const pTarget = Math.max(50, Math.round((effectiveGoal * 0.3) / 4));
+    const cTarget = Math.max(80, Math.round((effectiveGoal * 0.45) / 4));
+    const fTarget = Math.max(30, Math.round((effectiveGoal * 0.25) / 9));
+    return { pTarget, cTarget, fTarget };
+  }, [effectiveGoal]);
+
+  const quickMealChips = useMemo(() => {
+    const freq = data?.frequentMeals || [];
+    if (freq.length >= 4) return freq;
+    const seen = new Set(freq.map((f) => f.title.toLowerCase()));
+    const merged = [...freq];
+    for (const preset of DEFAULT_QUICK_MEALS) {
+      if (!seen.has(preset.title.toLowerCase())) {
+        merged.push(preset);
       }
     }
+    return merged.slice(0, 8);
+  }, [data?.frequentMeals]);
 
-    const pool = dict[mood]?.length ? dict[mood] : DEFAULT_COACH_PHRASES[mood];
-    const seed = (data?.todayCalorieLogs.length || 0) + (data?.weightLogs.length || 0);
-    const phrase = pool[seed % pool.length] || DEFAULT_COACH_PHRASES.on_track[0];
-    return { mood, phrase };
-  }, [data]);
+  // Body profile live calculator preview
+  const bodyPreview = useMemo(() => {
+    const h = Number(heightCm) || 168;
+    const w = Number(curWeight) || 65;
+    const tw = Number(targetWeight) || 60;
+    const a = Number(age) || 26;
+    const bmr = computeBmrMifflin(w, h, a, gender);
+    const tdee = computeTdee(w, h, a, gender, activityLevel);
+    const suggested = computeSuggestedCalorieGoal(tdee, w, tw);
+    return { bmr, tdee, suggested };
+  }, [heightCm, curWeight, targetWeight, age, gender, activityLevel]);
 
-  const handleAcceptConsent = useCallback(async () => {
-    setConsentSaving(true);
+  // Handlers
+  const handleShiftDate = (delta: number) => {
+    if (!effectiveDate || !todayDate) return;
+    const next = addDaysToVnDateStr(effectiveDate, delta);
+    if (next > todayDate) return;
+    setSelectedDate(next === todayDate ? '' : next);
+  };
+
+  const handleAcceptConsent = async () => {
+    setAcceptingConsent(true);
     try {
-      const res = await signedFetch('/api/health/consent', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accepted: true }),
-      });
-      if (res.ok) {
-        await mutate();
-      }
-    } finally {
-      setConsentSaving(false);
-    }
-  }, [mutate]);
-
-  async function handleLogout() {
-    await fetch('/api/auth/logout', { method: 'POST' });
-    setAuthed(false);
-    router.push('/');
-  }
-
-  async function handleQuickWater() {
-    haptic(15);
-    await signedFetch('/api/health/logs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        kind: 'water',
-        amount_ml: 250,
-        logged_date: data?.selectedDate,
-      }),
-    });
-    await mutate();
-  }
-
-  async function handleQuickWeight(e: FormEvent) {
-    e.preventDefault();
-    const val = Number(weightInput);
-    if (!Number.isFinite(val) || val < 20 || val > 350) return;
-    setSavingWeight(true);
-    haptic(15);
-    try {
-      await signedFetch('/api/health/logs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'weight', weight_kg: val }),
-      });
-      setWeightFormOpen(false);
+      const res = await signedFetch('/api/health/consent', { method: 'POST' });
+      if (!res.ok) throw new Error('Không thể lưu đồng ý bảo mật.');
       await mutate();
-      setSpeechTriggerKey((k) => k + 1);
-    } finally {
-      setSavingWeight(false);
-    }
-  }
-
-  async function handlePickMealPhoto(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    setScanError(null);
-    setScanningAi(true);
-    haptic(15);
-
-    try {
-      const compressed = await compressMealPhotoWebp(file);
-      const ext = compressed.mimeType === 'image/jpeg' ? 'jpg' : 'webp';
-      const fd = new FormData();
-      fd.append('photo', compressed.blob, `meal.${ext}`);
-
-      const res = await signedFetch('/api/health/analyze-meal', {
-        method: 'POST',
-        body: fd,
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        URL.revokeObjectURL(compressed.previewUrl);
-        setScanError(json?.error || 'Không thể phân tích món ăn.');
-        return;
-      }
-
-      const a = json.analysis;
-      setAiDraft({
-        dish_name: String(a?.dish_name || 'Món ăn'),
-        estimated_grams: String(a?.estimated_grams ?? 250),
-        calories: String(a?.calories ?? 300),
-        protein_g: String(a?.protein_g ?? 0),
-        carbs_g: String(a?.carbs_g ?? 0),
-        fat_g: String(a?.fat_g ?? 0),
-        previewUrl: json.signedUrl || compressed.previewUrl,
-        storagePath: json.storagePath || null,
-      });
     } catch (err) {
-      setScanError(err instanceof Error ? err.message : 'Lỗi quét ảnh AI.');
+      showToast('err', err instanceof Error ? err.message : 'Lỗi xác nhận.');
     } finally {
-      setScanningAi(false);
+      setAcceptingConsent(false);
     }
-  }
+  };
 
-  async function handleConfirmAiMeal(e: FormEvent) {
-    e.preventDefault();
-    if (!aiDraft) return;
-    setSavingEntry(true);
+  const handleAddWater = async (amountMl = 250) => {
     haptic(15);
+    setBusyAction('water');
     try {
-      const label = aiDraft.estimated_grams
-        ? `${aiDraft.dish_name.trim()} (${aiDraft.estimated_grams}g)`
-        : aiDraft.dish_name.trim();
+      const res = await signedFetch('/api/health/logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'water',
+          amount_ml: amountMl,
+          logged_date: effectiveDate,
+        }),
+      });
+      if (!res.ok) throw new Error('Không thể ghi nhận nước.');
+      await mutate();
+      showToast('ok', `+${amountMl}ml nước đã ghi nhận`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi ghi nước.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleQuickReuseMeal = async (meal: FrequentMealItem) => {
+    haptic(15);
+    setBusyAction(`chip:${meal.title}`);
+    try {
       const res = await signedFetch('/api/health/logs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kind: 'calorie',
           type: 'intake',
-          title: label || 'Bữa ăn AI',
-          calories: Number(aiDraft.calories || 0),
-          protein_g: Number(aiDraft.protein_g || 0),
-          carbs_g: Number(aiDraft.carbs_g || 0),
-          fat_g: Number(aiDraft.fat_g || 0),
-          image_storage_path: aiDraft.storagePath,
-          logged_date: data?.selectedDate,
+          title: meal.title,
+          calories: meal.calories,
+          protein_g: meal.protein_g,
+          carbs_g: meal.carbs_g,
+          fat_g: meal.fat_g,
+          logged_date: effectiveDate,
         }),
       });
-      if (res.ok) {
-        setAiDraft(null);
-        await mutate();
-        setSpeechTriggerKey((k) => k + 1);
-      }
+      if (!res.ok) throw new Error('Không thể thêm nhanh món ăn.');
+      await mutate();
+      showToast('ok', `Đã thêm ${meal.title} (${meal.calories} kcal)`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi thêm nhanh.');
     } finally {
-      setSavingEntry(false);
+      setBusyAction(null);
     }
-  }
+  };
 
-  async function handleSaveManual(e: FormEvent) {
+  const handleSaveInlineGoal = async () => {
+    const val = Math.round(Number(goalDraft));
+    if (!Number.isFinite(val) || val < 900 || val > 6000) {
+      showToast('err', 'Mục tiêu calo phải từ 900 đến 6,000 kcal.');
+      return;
+    }
+    setBusyAction('inline-goal');
+    try {
+      const res = await signedFetch('/api/health/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'quick_goal', daily_calorie_goal: val }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error || 'Không thể cập nhật mục tiêu calo.');
+      setEditingGoal(false);
+      await mutate();
+      showToast('ok', `Đã cập nhật mục tiêu ${val.toLocaleString('vi-VN')} kcal/ngày`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi cập nhật mục tiêu.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveInlineTargetWeight = async () => {
+    const val = Math.round(Number(targetWeightDraft) * 10) / 10;
+    if (!Number.isFinite(val) || val < 25 || val > 250) {
+      showToast('err', 'Cân nặng mục tiêu không hợp lệ.');
+      return;
+    }
+    setBusyAction('inline-target-weight');
+    try {
+      const res = await signedFetch('/api/health/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'quick_goal', target_weight_kg: val }),
+      });
+      if (!res.ok) throw new Error('Không thể cập nhật mục tiêu cân nặng.');
+      setEditingTargetWeight(false);
+      await mutate();
+      showToast('ok', `Mục tiêu mới: ${val.toFixed(1)} kg`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi cập nhật.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveInlineWeight = async () => {
+    const val = Math.round(Number(weightInlineDraft) * 10) / 10;
+    if (!Number.isFinite(val) || val < 20 || val > 350) {
+      showToast('err', 'Cân nặng không hợp lệ.');
+      return;
+    }
+    setBusyAction('inline-weight');
+    try {
+      if (editingWeightId) {
+        const res = await signedFetch('/api/health/logs', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: 'weight', id: editingWeightId, weight_kg: val }),
+        });
+        if (!res.ok) throw new Error('Không thể sửa cân nặng.');
+      } else {
+        const res = await signedFetch('/api/health/logs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: 'weight', weight_kg: val }),
+        });
+        if (!res.ok) throw new Error('Không thể lưu cân nặng.');
+      }
+      setEditingWeightId(null);
+      setWeightInlineDraft('');
+      await mutate();
+      showToast('ok', `Đã cập nhật cân nặng ${val.toFixed(1)} kg`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi cập nhật cân nặng.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const startEditLog = (log: CalorieLogItem) => {
+    setEditingLogId(log.id);
+    setLogDraft({
+      title: log.title,
+      calories: String(log.calories),
+      protein_g: String(log.protein_g || 0),
+      carbs_g: String(log.carbs_g || 0),
+      fat_g: String(log.fat_g || 0),
+    });
+  };
+
+  const handleSaveInlineLog = async (log: CalorieLogItem) => {
+    setBusyAction(`edit:${log.id}`);
+    try {
+      const res = await signedFetch('/api/health/logs', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'calorie',
+          id: log.id,
+          title: logDraft.title.trim() || log.title,
+          calories: Math.max(0, Math.round(Number(logDraft.calories) || 0)),
+          protein_g: Math.max(0, Math.round(Number(logDraft.protein_g) || 0)),
+          carbs_g: Math.max(0, Math.round(Number(logDraft.carbs_g) || 0)),
+          fat_g: Math.max(0, Math.round(Number(logDraft.fat_g) || 0)),
+        }),
+      });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error || 'Không thể sửa mục nhật ký.');
+      setEditingLogId(null);
+      await mutate();
+      showToast('ok', 'Đã lưu thay đổi nhật ký');
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi cập nhật.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDeleteLog = async (id: string) => {
+    setBusyAction(`del:${id}`);
+    try {
+      const res = await signedFetch(`/api/health/logs?kind=calorie&id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error('Không thể xóa mục này.');
+      if (editingLogId === id) setEditingLogId(null);
+      await mutate();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi xóa mục.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleManualSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!manTitle.trim()) return;
-    setSavingEntry(true);
-    haptic(15);
+    if (!manualModal) return;
+    setBusyAction('manual-submit');
+    try {
+      if (manualModal === 'weight') {
+        const w = Number(manualWeight);
+        if (!Number.isFinite(w) || w < 20 || w > 350) {
+          throw new Error('Vui lòng nhập cân nặng hợp lệ (20–350 kg).');
+        }
+        const res = await signedFetch('/api/health/logs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: 'weight', weight_kg: w }),
+        });
+        const json = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(json.error || 'Không thể lưu cân nặng.');
+        showToast('ok', `Đã ghi cân nặng ${w.toFixed(1)} kg`);
+      } else {
+        const kcal = Math.round(Number(manualKcal) || 0);
+        if (!manualTitle.trim()) throw new Error('Vui lòng nhập tên món hoặc hoạt động.');
+        const res = await signedFetch('/api/health/logs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            kind: 'calorie',
+            type: manualModal,
+            title: manualTitle.trim(),
+            calories: kcal,
+            protein_g: manualModal === 'intake' ? Math.round(Number(manualP) || 0) : 0,
+            carbs_g: manualModal === 'intake' ? Math.round(Number(manualC) || 0) : 0,
+            fat_g: manualModal === 'intake' ? Math.round(Number(manualF) || 0) : 0,
+            logged_date: effectiveDate,
+          }),
+        });
+        const json = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(json.error || 'Không thể lưu nhật ký.');
+        showToast('ok', `Đã lưu ${manualTitle.trim()}`);
+      }
+      setManualModal(null);
+      setManualTitle('');
+      setManualKcal('');
+      setManualP('');
+      setManualC('');
+      setManualF('');
+      setManualWeight('');
+      await mutate();
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi lưu dữ liệu.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  // AI Meal Photo Scanner
+  const handleSelectMealPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setScanOpen(true);
+    setScanBusy(true);
+    setScanError(null);
+    setScanResult(null);
+    setScanStoragePath(null);
+
+    try {
+      const compressed = await compressMealPhotoWebp(file);
+      if (scanPreviewUrl) URL.revokeObjectURL(scanPreviewUrl);
+      setScanPreviewUrl(compressed.previewUrl);
+
+      const fd = new FormData();
+      const ext = compressed.mimeType === 'image/webp' ? 'webp' : 'jpg';
+      fd.set('photo', compressed.blob, `meal.${ext}`);
+
+      const res = await signedFetch('/api/health/analyze-meal', {
+        method: 'POST',
+        body: fd,
+      });
+      const json = (await res.json()) as {
+        analysis?: {
+          dish_name: string;
+          estimated_grams: number;
+          calories: number;
+          protein_g: number;
+          carbs_g: number;
+          fat_g: number;
+        };
+        storagePath?: string | null;
+        error?: string;
+      };
+      if (!res.ok || !json.analysis) {
+        throw new Error(json.error || 'AI không thể phân tích ảnh món ăn.');
+      }
+      setScanResult(json.analysis);
+      setScanStoragePath(json.storagePath || null);
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : 'Lỗi phân tích ảnh.');
+    } finally {
+      setScanBusy(false);
+    }
+  };
+
+  const handleSaveScannedMeal = async () => {
+    if (!scanResult) return;
+    setBusyAction('save-scan');
     try {
       const res = await signedFetch('/api/health/logs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kind: 'calorie',
-          type: manualType,
-          title: manTitle.trim(),
-          calories: Number(manCal || 0),
-          protein_g: manualType === 'intake' ? Number(manP || 0) : 0,
-          carbs_g: manualType === 'intake' ? Number(manC || 0) : 0,
-          fat_g: manualType === 'intake' ? Number(manF || 0) : 0,
-          logged_date: data?.selectedDate,
+          type: 'intake',
+          title: scanResult.dish_name.trim() || 'Bữa ăn',
+          calories: Math.max(0, Math.round(Number(scanResult.calories) || 0)),
+          protein_g: Math.max(0, Math.round(Number(scanResult.protein_g) || 0)),
+          carbs_g: Math.max(0, Math.round(Number(scanResult.carbs_g) || 0)),
+          fat_g: Math.max(0, Math.round(Number(scanResult.fat_g) || 0)),
+          image_storage_path: scanStoragePath,
+          logged_date: effectiveDate,
         }),
       });
-      if (res.ok) {
-        setManTitle('');
-        setManCal('');
-        setManP('0');
-        setManC('0');
-        setManF('0');
-        setManualOpen(false);
-        await mutate();
-        setSpeechTriggerKey((k) => k + 1);
-      }
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error || 'Không thể lưu món ăn.');
+      setScanOpen(false);
+      setScanResult(null);
+      setScanStoragePath(null);
+      await mutate();
+      showToast('ok', `Đã thêm ${scanResult.dish_name}`);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi lưu bữa ăn.');
     } finally {
-      setSavingEntry(false);
+      setBusyAction(null);
     }
-  }
+  };
 
-  async function handleDeleteLog(kind: 'calorie' | 'water', id: string) {
-    haptic(10);
-    await signedFetch(`/api/health/logs?kind=${kind}&id=${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    });
-    await mutate();
-  }
-
-  async function handleSaveProfile(e: FormEvent) {
+  const handleSaveBodyProfile = async (e: FormEvent) => {
     e.preventDefault();
-    setSavingProfile(true);
-    haptic(15);
+    setSavingBody(true);
     try {
-      const explicit = Number(goalInput || 0);
       const res = await signedFetch('/api/health/profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          height_cm: Number(heightCm || 168),
-          current_weight_kg: Number(curWeight || 62),
-          target_weight_kg: Number(targetWeight || 58),
-          age: Number(age || 26),
+          mode: 'body',
+          height_cm: Number(heightCm),
+          current_weight_kg: Number(curWeight),
+          target_weight_kg: Number(targetWeight),
+          age: Number(age),
           gender,
-          activity_level: activity,
-          daily_calorie_goal:
-            explicit >= SAFE_DAILY_CALORIE_FLOOR ? explicit : previewSuggestedGoal,
-          rollover_enabled: rolloverOn,
+          activity_level: activityLevel,
+          daily_calorie_goal: customGoal ? Number(customGoal) : null,
+          rollover_enabled: rolloverEnabled,
         }),
       });
-      if (res.ok) {
-        setSettingsOpen(false);
-        await mutate();
-      }
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error || 'Không thể lưu hồ sơ.');
+      await mutate();
+      showToast('ok', 'Đã lưu chỉ số cơ thể');
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi lưu hồ sơ.');
     } finally {
-      setSavingProfile(false);
+      setSavingBody(false);
     }
-  }
+  };
 
-  async function handleWipeAll() {
+  const handleWipeHealthData = async () => {
+    if (!window.confirm('Xóa toàn bộ dữ liệu cân nặng, calo, nước, ảnh món ăn và ghi âm cá nhân của bạn?')) {
+      return;
+    }
     setWiping(true);
     try {
       const res = await signedFetch('/api/health/wipe', { method: 'DELETE' });
-      if (res.ok) {
-        setConfirmWipe(false);
-        setSettingsOpen(false);
-        await mutate();
-      }
+      if (!res.ok) throw new Error('Không thể xóa dữ liệu sức khỏe.');
+      setSettingsOpen(false);
+      await mutate();
+      showToast('ok', 'Đã xóa sạch dữ liệu sức khỏe cá nhân.');
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi xóa dữ liệu.');
     } finally {
       setWiping(false);
     }
+  };
+
+  const handleLogout = async () => {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    router.push('/');
+    router.refresh();
+  };
+
+  // Auth gate
+  const errStatus = (error as (Error & { status?: number }) | undefined)?.status;
+  if (!authed || errStatus === 401) {
+    return (
+      <LoginScreen
+        onSuccess={() => {
+          setAuthed(true);
+          void mutate();
+        }}
+        darkMode={darkMode}
+        onToggleDark={() => setDarkMode((d) => !d)}
+      />
+    );
   }
 
-  if (checkingSession) {
+  const canvasBg = darkMode ? 'bg-[#09090B] text-zinc-100' : 'bg-[#FAFAFA] text-zinc-900';
+  const tileClass = darkMode
+    ? 'rounded-[22px] border border-white/[0.07] bg-[#111114]'
+    : 'rounded-[22px] border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.03)]';
+
+  if (isLoading || !data) {
     return (
-      <div className="min-h-screen w-full bg-[#FAFAFA] dark:bg-[#09090B] flex items-center justify-center">
-        <div className="w-7 h-7 border-2 border-[#10B981] border-t-transparent rounded-full animate-spin" />
+      <div className={`min-h-screen ${canvasBg} flex items-center justify-center p-6`}>
+        <div className="flex items-center gap-2.5 text-sm text-zinc-400">
+          <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
+          Đang tải không gian sức khỏe riêng tư...
+        </div>
       </div>
     );
   }
 
-  if (!authed) {
+  // Privacy consent gate
+  if (!data.profile?.health_privacy_accepted_at) {
     return (
-      <div className="min-h-screen w-full bg-[#FAFAFA] dark:bg-[#09090B]">
-        <LoginScreen
-          onSuccess={() => setAuthed(true)}
-          darkMode={darkMode}
-          onToggleDark={() => setDarkMode((d) => !d)}
+      <div className={`min-h-screen ${canvasBg}`}>
+        <HealthConsentModal
+          saving={acceptingConsent}
+          onAccept={handleAcceptConsent}
+          onBackToChores={() => router.push('/')}
         />
       </div>
     );
   }
 
-  if (isLoading && !data) {
-    return (
-      <div className="min-h-screen w-full bg-[#FAFAFA] dark:bg-[#09090B] flex items-center justify-center">
-        <div className="w-7 h-7 border-2 border-[#10B981] border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
+  // SVG Calorie Ring Geometry
+  const ringRadius = 74;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringProgress = Math.min(1, Math.max(0, progressRatio));
+  const ringDashOffset = ringCircumference * (1 - ringProgress);
 
-  if (!data) return null;
-
-  const needsConsent = !data.profile?.health_privacy_accepted_at;
-  const activeWeight = data.profile?.current_weight_kg || data.weightLogs[0]?.weight_kg || 0;
-  const targetW = data.profile?.target_weight_kg || 0;
-  const activeHeight = data.profile?.height_cm || 0;
-  const bmiInfo = computeBmi(activeWeight, activeHeight);
-  const weightDelta =
-    activeWeight > 0 && targetW > 0 ? Math.round((targetW - activeWeight) * 10) / 10 : null;
-
-  const ringBudget = Math.max(1, data.effectiveDailyGoal + data.todayBurnKcal);
-  const progressRatio = Math.min(1, data.todayIntakeKcal / ringBudget);
-  const radius = 50;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - progressRatio);
-  const isOverBudget = data.remainingKcal < 0;
-  const isNearLimit = !isOverBudget && data.remainingKcal <= data.effectiveDailyGoal * 0.15;
-  const ringStroke = isOverBudget ? '#F43F5E' : isNearLimit ? '#F59E0B' : '#10B981';
-
-  // Daily Macro Targets (25% Protein, 45% Carbs, 30% Fat)
-  const targetP = Math.max(40, Math.round((data.effectiveDailyGoal * 0.25) / 4));
-  const targetC = Math.max(80, Math.round((data.effectiveDailyGoal * 0.45) / 4));
-  const targetF = Math.max(25, Math.round((data.effectiveDailyGoal * 0.3) / 9));
-
+  const waterTargetMl = 2000;
   const waterSegments = 8;
-  const filledWaterSegments = Math.min(waterSegments, Math.floor(data.todayWaterMl / 250));
-  const canGoNextDate = data.selectedDate < data.todayDate;
+  const filledWaterSegments = Math.min(
+    waterSegments,
+    Math.floor((data.todayWaterMl || 0) / (waterTargetMl / waterSegments)),
+  );
+
+  const deltaWeight =
+    currentWeightKg !== null && targetWeightKg !== null
+      ? Math.round((currentWeightKg - targetWeightKg) * 10) / 10
+      : null;
 
   return (
-    <div className="min-h-screen w-full bg-[#FAFAFA] dark:bg-[#09090B] text-[#18181B] dark:text-[#FAFAFA]">
-      {needsConsent && (
-        <HealthConsentModal
-          saving={consentSaving}
-          onAccept={handleAcceptConsent}
-          onBackToChores={() => router.push('/?hub=chores')}
-        />
-      )}
+    <div className={`min-h-screen ${canvasBg} pb-32 transition-colors duration-200`}>
+      {/* Hidden AI Meal Camera / Photo Picker */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(e) => void handleSelectMealPhoto(e)}
+      />
 
-      {/* Top Bar: ← Việc nhà | < Hôm nay > | ⚙️ Cài đặt */}
-      <header className="sticky top-0 z-40 bg-[#FAFAFA]/90 dark:bg-[#09090B]/90 backdrop-blur-md border-b border-[#E4E4E7] dark:border-white/[0.07] px-4 pt-[calc(env(safe-area-inset-top,16px)+10px)] pb-3">
-        <div className="max-w-4xl mx-auto flex items-center justify-between gap-2">
+      {/* TOP BAR */}
+      <header
+        className={`sticky top-0 z-30 border-b backdrop-blur-xl ${
+          darkMode
+            ? 'border-white/[0.07] bg-[#09090B]/85'
+            : 'border-zinc-200/80 bg-[#FAFAFA]/85'
+        }`}
+        style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}
+      >
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 pb-3">
           <button
             type="button"
-            onClick={() => {
-              haptic(10);
-              router.push('/?hub=chores');
-            }}
-            className="h-9 px-3 rounded-full bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.08] text-xs font-semibold inline-flex items-center gap-1.5 hover:border-[#10B981] transition shrink-0"
+            onClick={() => router.push('/')}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+              darkMode
+                ? 'border-white/10 bg-[#111114] text-zinc-200 hover:bg-white/10'
+                : 'border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-100'
+            }`}
           >
-            <ArrowLeft className="w-3.5 h-3.5 text-[#10B981]" />
-            <span>Việc nhà</span>
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Việc nhà
           </button>
 
           {/* Date Switcher */}
-          <div className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.08] px-1.5 py-1 text-xs font-semibold tabular-nums">
+          <div
+            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-1 ${
+              darkMode
+                ? 'border-white/10 bg-[#111114]'
+                : 'border-zinc-200 bg-white'
+            }`}
+          >
             <button
               type="button"
-              onClick={() => setSelectedDate(addDaysToVnDateStr(data.selectedDate, -1))}
+              onClick={() => handleShiftDate(-1)}
               aria-label="Ngày trước"
-              className="w-7 h-7 rounded-full hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 hover:bg-white/10 hover:text-emerald-500"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <ChevronLeft className="h-4 w-4" />
             </button>
-            <span className="px-2 min-w-[68px] text-center">
-              {formatDateBadge(data.selectedDate, data.todayDate)}
+            <span className="min-w-[76px] text-center text-xs font-semibold tabular-nums">
+              {formatDateLabel(effectiveDate, todayDate)}
             </span>
             <button
               type="button"
-              disabled={!canGoNextDate}
-              onClick={() =>
-                canGoNextDate && setSelectedDate(addDaysToVnDateStr(data.selectedDate, 1))
-              }
+              onClick={() => handleShiftDate(1)}
+              disabled={isToday}
               aria-label="Ngày sau"
-              className="w-7 h-7 rounded-full hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-30 flex items-center justify-center"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 hover:bg-white/10 hover:text-emerald-500 disabled:opacity-30"
             >
-              <ChevronRight className="w-3.5 h-3.5" />
+              <ChevronRight className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setSettingsTab('metrics');
-                setSettingsOpen(true);
-              }}
-              aria-label="Cài đặt"
-              className="h-9 px-3 rounded-full bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.08] text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <Settings className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Cài đặt</span>
-            </button>
+          {/* Theme + Settings */}
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}
-              aria-label="Giao diện"
-              className="w-9 h-9 rounded-full bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.08] flex items-center justify-center"
+              aria-label="Đổi giao diện sáng/tối"
+              className={`flex h-8 w-8 items-center justify-center rounded-full border transition ${
+                darkMode
+                  ? 'border-white/10 bg-[#111114] text-zinc-300 hover:bg-white/10'
+                  : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100'
+              }`}
             >
-              {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              {darkMode ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </button>
             <button
               type="button"
-              onClick={handleLogout}
-              aria-label="Đăng xuất"
-              className="w-9 h-9 rounded-full bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.08] flex items-center justify-center text-[#71717A] hover:text-[#F43F5E]"
+              onClick={() => {
+                setSettingsTab('body');
+                setSettingsOpen(true);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                darkMode
+                  ? 'border-white/10 bg-[#111114] text-zinc-200 hover:bg-white/10'
+                  : 'border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-100'
+              }`}
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <Settings className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Cài đặt</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-4 pt-4 pb-32 space-y-3.5">
-        {scanError && (
-          <div className="rounded-2xl bg-[#F43F5E]/10 border border-[#F43F5E]/30 px-4 py-3 text-xs font-medium text-[#F43F5E] flex items-center justify-between gap-2">
-            <span>{scanError}</span>
-            <button type="button" onClick={() => setScanError(null)}>
-              <X className="w-4 h-4" />
-            </button>
+      {/* TOAST */}
+      {toast && (
+        <div className="fixed left-1/2 top-20 z-50 -translate-x-1/2">
+          <div
+            className={`rounded-full border px-4 py-2 text-xs font-semibold shadow-xl backdrop-blur-xl ${
+              toast.type === 'ok'
+                ? 'border-emerald-500/30 bg-emerald-950/90 text-emerald-300'
+                : 'border-rose-500/30 bg-rose-950/90 text-rose-300'
+            }`}
+          >
+            {toast.text}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* HERO BENTO BLOCK (Split 2-Column) */}
-        <section className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
-          {/* Left: Precision Calorie Ring + 3 Hairline Macro Bars + Compact Strip */}
-          <div className="md:col-span-7 bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.07] rounded-3xl p-5 flex flex-col justify-between gap-5">
-            <div className="flex items-center justify-between gap-4">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-                  {isOverBudget ? 'Vượt ngân sách' : 'Còn lại hôm nay'}
-                </p>
-                <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-                  <span
-                    className={`text-[44px] sm:text-[52px] font-bold tracking-[-0.03em] leading-none ${
-                      isOverBudget
-                        ? 'text-[#F43F5E]'
-                        : isNearLimit
-                          ? 'text-[#F59E0B]'
-                          : 'text-[#18181B] dark:text-[#FAFAFA]'
+      <main className="mx-auto max-w-5xl space-y-4 px-4 pt-4">
+        {/* HERO BENTO BLOCK (SPLIT 2-COLUMN) */}
+        <section className="grid grid-cols-1 gap-4 md:grid-cols-12">
+          {/* LEFT: PRECISION CALORIE RING + 3 HAIRLINE MACRO BARS + COMPACT STRIP */}
+          <div className={`${tileClass} flex flex-col justify-between p-5 md:col-span-7`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                Năng lượng hôm nay
+              </span>
+
+              {/* Inline Editable Daily Goal Pill */}
+              {editingGoal ? (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    value={goalDraft}
+                    onChange={(e) => setGoalDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleSaveInlineGoal();
+                      if (e.key === 'Escape') setEditingGoal(false);
+                    }}
+                    className={`w-20 rounded-lg border px-2 py-0.5 text-right text-xs font-semibold tabular-nums focus:border-emerald-500 focus:outline-none ${
+                      darkMode ? 'border-white/15 bg-zinc-900 text-white' : 'border-zinc-300 bg-zinc-50 text-zinc-900'
                     }`}
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveInlineGoal()}
+                    disabled={busyAction === 'inline-goal'}
+                    className="rounded-lg bg-emerald-500 p-1 text-white"
                   >
-                    {Math.abs(data.remainingKcal).toLocaleString('vi-VN')}
-                  </span>
-                  <span className="text-xs font-semibold uppercase tracking-wider text-[#71717A]">
-                    kcal
-                  </span>
+                    <Check className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingGoal(false)}
+                    className="rounded-lg p-1 text-zinc-400 hover:text-zinc-200"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-              </div>
-
-              <div className="relative w-28 h-28 shrink-0">
-                <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
-                  <circle
-                    cx="60"
-                    cy="60"
-                    r={radius}
-                    fill="none"
-                    stroke="currentColor"
-                    className="text-[#F4F4F5] dark:text-white/[0.06]"
-                    strokeWidth="9"
-                  />
-                  <circle
-                    cx="60"
-                    cy="60"
-                    r={radius}
-                    fill="none"
-                    stroke={ringStroke}
-                    strokeWidth="9"
-                    strokeLinecap="round"
-                    strokeDasharray={circumference}
-                    strokeDashoffset={dashOffset}
-                    className="transition-all duration-300"
-                  />
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center tabular-nums">
-                  <span className="text-xs font-bold">
-                    {Math.min(100, Math.round(progressRatio * 100))}%
-                  </span>
-                  <span className="text-[9px] uppercase tracking-wider text-[#71717A]">
-                    Mục tiêu
-                  </span>
-                </div>
-              </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGoalDraft(String(data.baseDailyGoal));
+                    setEditingGoal(true);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium tabular-nums transition ${
+                    darkMode
+                      ? 'border-white/10 bg-white/5 text-zinc-300 hover:border-emerald-500/40'
+                      : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-emerald-500/40'
+                  }`}
+                >
+                  Mục tiêu {effectiveGoal.toLocaleString('vi-VN')} kcal
+                  <Pencil className="h-2.5 w-2.5 opacity-60" />
+                </button>
+              )}
             </div>
 
-            {/* 3 Hairline Macro Progress Bars */}
-            <div className="grid grid-cols-3 gap-3 tabular-nums">
-              {[
-                { label: 'Đạm P', cur: data.todayProteinG, max: targetP, color: 'bg-[#10B981]' },
-                { label: 'Tinh bột C', cur: data.todayCarbsG, max: targetC, color: 'bg-[#F59E0B]' },
-                { label: 'Béo F', cur: data.todayFatG, max: targetF, color: 'bg-[#38BDF8]' },
-              ].map((m) => (
-                <div key={m.label} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-[#71717A]">{m.label}</span>
-                    <span className="font-bold">
-                      {m.cur}/{m.max}g
-                    </span>
-                  </div>
-                  <div className="h-1 rounded-full bg-[#F4F4F5] dark:bg-white/[0.07] overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${m.color} transition-all duration-300`}
-                      style={{ width: `${Math.min(100, Math.round((m.cur / m.max) * 100))}%` }}
-                    />
-                  </div>
+            {/* Ring + Hero Metric */}
+            <div className="my-4 flex flex-col items-center gap-5 sm:flex-row sm:items-center">
+              <div className="relative flex h-[176px] w-[176px] shrink-0 items-center justify-center">
+                <svg viewBox="0 0 180 180" className="h-full w-full -rotate-90">
+                  <circle
+                    cx="90"
+                    cy="90"
+                    r={ringRadius}
+                    fill="none"
+                    stroke={darkMode ? 'rgba(255,255,255,0.07)' : 'rgba(24,24,27,0.08)'}
+                    strokeWidth="12"
+                  />
+                  <circle
+                    cx="90"
+                    cy="90"
+                    r={ringRadius}
+                    fill="none"
+                    stroke={ringColor}
+                    strokeWidth="12"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCircumference}
+                    strokeDashoffset={ringDashOffset}
+                    className="transition-all duration-700 ease-out"
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                    {remainingKcal >= 0 ? 'Còn lại' : 'Vượt ngưỡng'}
+                  </span>
+                  <span
+                    className="mt-0.5 text-[42px] font-bold leading-none tracking-[-0.03em] tabular-nums"
+                    style={{ color: remainingKcal < 0 ? '#F43F5E' : undefined }}
+                  >
+                    {Math.abs(remainingKcal).toLocaleString('vi-VN')}
+                  </span>
+                  <span className="mt-1 text-[11px] font-medium text-zinc-400">kcal</span>
                 </div>
-              ))}
+              </div>
+
+              {/* 3 Hairline Macro Bars */}
+              <div className="w-full flex-1 space-y-3">
+                {[
+                  {
+                    label: 'Đạm (P)',
+                    value: data.todayProteinG,
+                    target: macroTargets.pTarget,
+                    barColor: '#10B981',
+                  },
+                  {
+                    label: 'Tinh bột (C)',
+                    value: data.todayCarbsG,
+                    target: macroTargets.cTarget,
+                    barColor: '#F59E0B',
+                  },
+                  {
+                    label: 'Béo (F)',
+                    value: data.todayFatG,
+                    target: macroTargets.fTarget,
+                    barColor: '#F43F5E',
+                  },
+                ].map((m) => {
+                  const pct = Math.min(100, Math.round((m.value / Math.max(1, m.target)) * 100));
+                  return (
+                    <div key={m.label}>
+                      <div className="mb-1 flex items-baseline justify-between text-xs">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                          {m.label}
+                        </span>
+                        <span className="tabular-nums font-semibold">
+                          {m.value}g{' '}
+                          <span className="font-normal text-zinc-500">/ {m.target}g</span>
+                        </span>
+                      </div>
+                      <div
+                        className={`h-1.5 w-full overflow-hidden rounded-full ${
+                          darkMode ? 'bg-white/[0.07]' : 'bg-zinc-200/80'
+                        }`}
+                      >
+                        <div
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{ width: `${pct}%`, backgroundColor: m.barColor }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Compact Strip: Nạp / Đốt / Bù hôm qua */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#E4E4E7] dark:border-white/[0.07] text-xs tabular-nums">
-              <div className="flex items-center gap-4">
-                <span>
-                  <span className="text-[#71717A] mr-1">Nạp</span>
-                  <strong className="font-bold">{data.todayIntakeKcal.toLocaleString('vi-VN')}</strong>
-                </span>
-                <span>
-                  <span className="text-[#71717A] mr-1">Đốt</span>
-                  <strong className="font-bold text-[#F59E0B]">
-                    {data.todayBurnKcal.toLocaleString('vi-VN')}
-                  </strong>
-                </span>
-                <span>
-                  <span className="text-[#71717A] mr-1">Chuẩn</span>
-                  <strong className="font-bold">{data.effectiveDailyGoal.toLocaleString('vi-VN')}</strong>
-                </span>
+            <div
+              className={`grid grid-cols-3 divide-x rounded-2xl border py-2.5 text-center ${
+                darkMode
+                  ? 'divide-white/[0.07] border-white/[0.07] bg-zinc-900/50'
+                  : 'divide-zinc-200 border-zinc-200/80 bg-zinc-50'
+              }`}
+            >
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Nạp
+                </div>
+                <div className="mt-0.5 text-sm font-bold tabular-nums">
+                  {intakeKcal.toLocaleString('vi-VN')}
+                </div>
               </div>
-
-              {data.rolloverDeduction > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-[#F59E0B]/15 text-[#F59E0B] text-[11px] font-semibold">
-                  Bù hôm qua: -{data.rolloverDeduction}
-                </span>
-              )}
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Đốt
+                </div>
+                <div className="mt-0.5 text-sm font-bold tabular-nums text-emerald-500">
+                  +{burnKcal.toLocaleString('vi-VN')}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Bù hôm qua
+                </div>
+                <div
+                  className={`mt-0.5 text-sm font-bold tabular-nums ${
+                    rolloverDeduction > 0 ? 'text-rose-500' : 'text-zinc-400'
+                  }`}
+                >
+                  {rolloverDeduction > 0 ? `-${rolloverDeduction.toLocaleString('vi-VN')}` : '0'}
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Right: Interactive 3D Talking Coach */}
-          <div className="md:col-span-5 bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.07] rounded-3xl p-4">
+          {/* RIGHT: INTERACTIVE 3D COACH */}
+          <div className="md:col-span-5">
             <CoachCharacter3D
-              mood={coachState.mood}
-              phrase={coachState.phrase}
-              appearance={data.profile?.coach_appearance}
-              customGlbUrl={data.profile?.custom_coach_glb_url}
-              speechTriggerKey={speechTriggerKey}
+              mood={coachMood}
+              appearance={data.profile?.coach_appearance || DEFAULT_COACH_APPEARANCE}
+              phrases={data.profile?.coach_phrases || DEFAULT_COACH_PHRASES}
+              voiceGender={data.profile?.coach_voice_gender || 'female'}
+              globalCoach={data.globalCoach || DEFAULT_GLOBAL_COACH_CONFIG}
+              customGlbUrl={data.profile?.custom_coach_glb_url || null}
               darkMode={darkMode}
             />
           </div>
         </section>
 
-        {/* MIDDLE BENTO ROW (2 Equal Tiles) */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          {/* Tile 1 — Cân nặng & BMI */}
-          <div className="bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.07] rounded-3xl p-4 space-y-3 flex flex-col justify-between">
+        {/* MIDDLE BENTO ROW (2 TILES) */}
+        <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {/* TILE 1: WEIGHT & BMI SPARKLINE */}
+          <div className={`${tileClass} p-5`}>
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
                   Cân nặng &amp; BMI
-                </p>
-                <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-                  <span className="text-2xl font-bold tracking-tight">
-                    {activeWeight > 0 ? `${activeWeight} kg` : 'Chưa có'}
-                  </span>
-                  {activeWeight > 0 && activeHeight > 0 && (
-                    <span className={`text-xs font-semibold ${bmiInfo.tone}`}>
-                      BMI {bmiInfo.bmi} • {bmiInfo.label}
-                    </span>
-                  )}
                 </div>
-                {weightDelta !== null && (
-                  <p className="text-[11px] text-[#71717A] tabular-nums mt-0.5">
-                    {weightDelta === 0
-                      ? 'Đạt mục tiêu'
-                      : `Cách mục tiêu ${weightDelta > 0 ? '+' : ''}${weightDelta} kg`}
-                  </p>
+
+                {/* Inline Editable Current Weight */}
+                {editingWeightId !== null || weightInlineDraft !== '' ? (
+                  <div className="mt-1.5 flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={weightInlineDraft}
+                      onChange={(e) => setWeightInlineDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleSaveInlineWeight();
+                        if (e.key === 'Escape') {
+                          setEditingWeightId(null);
+                          setWeightInlineDraft('');
+                        }
+                      }}
+                      className={`w-24 rounded-xl border px-2.5 py-1 text-xl font-bold tabular-nums focus:border-emerald-500 focus:outline-none ${
+                        darkMode ? 'border-white/15 bg-zinc-900 text-white' : 'border-zinc-300 bg-zinc-50'
+                      }`}
+                      autoFocus
+                    />
+                    <span className="text-sm text-zinc-400">kg</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveInlineWeight()}
+                      className="rounded-lg bg-emerald-500 p-1.5 text-white"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingWeightId(null);
+                        setWeightInlineDraft('');
+                      }}
+                      className="rounded-lg p-1.5 text-zinc-400"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingWeightId(latestWeightLog?.id || null);
+                      setWeightInlineDraft(currentWeightKg ? String(currentWeightKg) : '');
+                    }}
+                    className="group mt-1 flex items-baseline gap-1.5 text-left"
+                    title="Chạm để sửa cân nặng trực tiếp"
+                  >
+                    <span className="text-[44px] font-bold leading-none tracking-[-0.03em] tabular-nums">
+                      {currentWeightKg !== null ? currentWeightKg.toFixed(1) : '--'}
+                    </span>
+                    <span className="text-sm font-medium text-zinc-400">kg</span>
+                    <Pencil className="h-3 w-3 text-zinc-500 opacity-0 transition group-hover:opacity-100" />
+                  </button>
                 )}
               </div>
 
               <button
                 type="button"
-                onClick={() => setWeightFormOpen((v) => !v)}
-                className="h-8 px-3 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+                onClick={() => {
+                  setManualWeight(currentWeightKg ? String(currentWeightKg) : '');
+                  setManualModal('weight');
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-500 transition hover:bg-emerald-500/25 active:scale-95"
               >
-                <Scale className="w-3.5 h-3.5 text-[#10B981]" />+ Cân
+                <Scale className="h-3.5 w-3.5" />+ Cân
               </button>
             </div>
 
-            {weightFormOpen && (
-              <form onSubmit={handleQuickWeight} className="flex items-center gap-2">
-                <input
-                  type="number"
-                  step="0.1"
-                  min={20}
-                  max={350}
-                  value={weightInput}
-                  onChange={(e) => setWeightInput(e.target.value)}
-                  placeholder="Nhập kg..."
-                  autoFocus
-                  className="flex-1 h-9 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-xs tabular-nums"
-                />
-                <button
-                  type="submit"
-                  disabled={savingWeight}
-                  className="h-9 px-3.5 rounded-xl bg-[#10B981] text-white text-xs font-semibold"
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+              {bmiInfo && (
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular-nums ${
+                    bmiInfo.label === 'Bình thường'
+                      ? 'bg-emerald-500/15 text-emerald-500'
+                      : bmiInfo.label === 'Béo phì'
+                        ? 'bg-rose-500/15 text-rose-500'
+                        : 'bg-amber-500/15 text-amber-500'
+                  }`}
                 >
-                  {savingWeight ? '...' : 'Lưu'}
-                </button>
-              </form>
-            )}
+                  BMI {bmiInfo.bmi.toFixed(1)} • {bmiInfo.label}
+                </span>
+              )}
 
-            <WeightChart
-              logs={data.weightLogs}
-              targetWeightKg={data.profile?.target_weight_kg ?? null}
-            />
+              {editingTargetWeight ? (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={targetWeightDraft}
+                    onChange={(e) => setTargetWeightDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void handleSaveInlineTargetWeight();
+                      if (e.key === 'Escape') setEditingTargetWeight(false);
+                    }}
+                    className={`w-16 rounded-lg border px-1.5 py-0.5 text-xs tabular-nums ${
+                      darkMode ? 'border-white/15 bg-zinc-900 text-white' : 'border-zinc-300 bg-zinc-50'
+                    }`}
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveInlineTargetWeight()}
+                    className="rounded bg-emerald-500 p-0.5 text-white"
+                  >
+                    <Check className="h-3 w-3" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargetWeightDraft(targetWeightKg ? String(targetWeightKg) : '60');
+                    setEditingTargetWeight(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium tabular-nums text-zinc-400 hover:text-emerald-500"
+                >
+                  {targetWeightKg !== null
+                    ? `Mục tiêu ${targetWeightKg.toFixed(1)}kg (${
+                        deltaWeight !== null
+                          ? deltaWeight > 0
+                            ? `còn -${deltaWeight.toFixed(1)}kg`
+                            : deltaWeight < 0
+                              ? `còn +${Math.abs(deltaWeight).toFixed(1)}kg`
+                              : 'Đạt mục tiêu!'
+                          : ''
+                      })`
+                    : 'Đặt mục tiêu cân nặng'}
+                  <Pencil className="h-2.5 w-2.5 opacity-60" />
+                </button>
+              )}
+            </div>
+
+            <div className="mt-2">
+              {data.weightLogs.length > 0 ? (
+                <WeightChart logs={data.weightLogs} targetWeightKg={targetWeightKg} />
+              ) : (
+                <div className="flex h-24 items-center justify-center text-xs text-zinc-500">
+                  Bấm + Cân để vẽ biểu đồ xu hướng cân nặng
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Tile 2 — Nước & Vận động */}
-          <div className="bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.07] rounded-3xl p-4 space-y-4 flex flex-col justify-between">
-            <div className="space-y-2.5">
+          {/* TILE 2: SEGMENTED WATER BAR & EXERCISE BURN */}
+          <div className={`${tileClass} flex flex-col justify-between gap-5 p-5`}>
+            {/* Water */}
+            <div>
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
                     Nước uống
-                  </p>
-                  <p className="text-xl font-bold tabular-nums mt-0.5">
-                    {data.todayWaterMl.toLocaleString('vi-VN')}{' '}
-                    <span className="text-xs font-normal text-[#71717A]">/ 2.000 ml</span>
-                  </p>
+                  </div>
+                  <div className="mt-1 flex items-baseline gap-1.5">
+                    <span className="text-3xl font-bold tracking-[-0.02em] tabular-nums">
+                      {(data.todayWaterMl || 0).toLocaleString('vi-VN')}
+                    </span>
+                    <span className="text-xs font-medium text-zinc-400">
+                      / {waterTargetMl.toLocaleString('vi-VN')} ml
+                    </span>
+                  </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => void handleQuickWater()}
-                  className="h-9 px-3 rounded-full bg-[#38BDF8]/15 text-[#0284C7] dark:text-[#38BDF8] text-xs font-semibold inline-flex items-center gap-1 active:scale-95 transition"
+                  onClick={() => void handleAddWater(250)}
+                  disabled={busyAction === 'water'}
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-600 active:scale-95 disabled:opacity-50"
                 >
-                  <Droplets className="w-3.5 h-3.5" />
+                  <Droplets className="h-3.5 w-3.5" />
                   +250ml
                 </button>
               </div>
 
-              {/* Segmented 8-Bar Water Meter */}
-              <div className="grid grid-cols-8 gap-1.5 pt-1">
+              <div className="mt-3 grid grid-cols-8 gap-1.5">
                 {Array.from({ length: waterSegments }).map((_, idx) => (
-                  <div
+                  <button
                     key={idx}
-                    className={`h-2.5 rounded-full transition-colors ${
+                    type="button"
+                    onClick={() => void handleAddWater(250)}
+                    aria-label="Thêm 250ml nước"
+                    className={`h-2.5 rounded-full transition-all duration-300 ${
                       idx < filledWaterSegments
-                        ? 'bg-[#38BDF8]'
-                        : 'bg-[#F4F4F5] dark:bg-white/[0.07]'
+                        ? 'bg-emerald-500'
+                        : darkMode
+                          ? 'bg-white/[0.08] hover:bg-white/15'
+                          : 'bg-zinc-200 hover:bg-zinc-300'
                     }`}
                   />
                 ))}
               </div>
             </div>
 
-            <div className="pt-3 border-t border-[#E4E4E7] dark:border-white/[0.07] flex items-center justify-between gap-2">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-                  Vận động
-                </p>
-                <p className="text-lg font-bold tabular-nums text-[#F59E0B] mt-0.5">
-                  -{data.todayBurnKcal.toLocaleString('vi-VN')}{' '}
-                  <span className="text-xs font-normal text-[#71717A]">kcal</span>
-                </p>
+            <div className={`h-px w-full ${darkMode ? 'bg-white/[0.07]' : 'bg-zinc-200/80'}`} />
+
+            {/* Exercise Burn */}
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+                    Vận động đốt calo
+                  </div>
+                  <div className="mt-1 flex items-baseline gap-1.5">
+                    <span className="text-3xl font-bold tracking-[-0.02em] tabular-nums text-emerald-500">
+                      +{burnKcal.toLocaleString('vi-VN')}
+                    </span>
+                    <span className="text-xs font-medium text-zinc-400">kcal</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualTitle('');
+                    setManualKcal('');
+                    setManualModal('burn');
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
+                    darkMode
+                      ? 'border-white/15 bg-white/5 text-zinc-100 hover:bg-white/10'
+                      : 'border-zinc-200 bg-zinc-50 text-zinc-800 hover:bg-zinc-100'
+                  }`}
+                >
+                  <Flame className="h-3.5 w-3.5 text-amber-500" />+ Tập
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setManualType('burn');
-                  setManualOpen(true);
-                }}
-                className="h-9 px-3 rounded-full bg-[#F59E0B]/15 text-[#D97706] dark:text-[#F59E0B] text-xs font-semibold inline-flex items-center gap-1"
-              >
-                <Flame className="w-3.5 h-3.5" />+ Tập
-              </button>
+
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {QUICK_BURN_PRESETS.map((preset) => (
+                  <button
+                    key={preset.title}
+                    type="button"
+                    onClick={async () => {
+                      haptic(15);
+                      await signedFetch('/api/health/logs', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          kind: 'calorie',
+                          type: 'burn',
+                          title: preset.title,
+                          calories: preset.calories,
+                          logged_date: effectiveDate,
+                        }),
+                      });
+                      await mutate();
+                      showToast('ok', `Đã cộng +${preset.calories} kcal (${preset.title})`);
+                    }}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-nums transition active:scale-95 ${
+                      darkMode
+                        ? 'border-white/10 bg-zinc-900 text-zinc-300 hover:border-emerald-500/40'
+                        : 'border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-emerald-500/40'
+                    }`}
+                  >
+                    {preset.title} • {preset.calories}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </section>
 
-        {/* BOTTOM TIMELINE: Nhật ký hôm nay */}
-        <section className="bg-white dark:bg-[#111114] border border-[#E4E4E7] dark:border-white/[0.07] rounded-3xl overflow-hidden">
-          <div className="px-4 py-3 flex items-center justify-between border-b border-[#E4E4E7] dark:border-white/[0.07]">
-            <h2 className="text-[11px] font-bold uppercase tracking-wider text-[#71717A]">
-              Nhật ký hôm nay
+        {/* TIMELINE & QUICK-REUSE ("NHẬT KÝ HÔM NAY") */}
+        <section className={`${tileClass} p-5`}>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-zinc-400">
+              Nhật ký {formatDateLabel(effectiveDate, todayDate).toLowerCase()}
             </h2>
-            <span className="text-[11px] text-[#71717A] tabular-nums">
-              {data.todayCalorieLogs.length + data.todayWaterLogs.length} mục
-            </span>
+            <span className="text-[11px] text-zinc-500">Chạm từng dòng để sửa trực tiếp</span>
           </div>
 
-          {data.todayCalorieLogs.length === 0 && data.todayWaterLogs.length === 0 ? (
-            <p className="p-6 text-center text-xs text-[#71717A]">Chưa có dữ liệu</p>
-          ) : (
-            <div className="divide-y divide-[#F4F4F5] dark:divide-white/[0.05]">
-              {data.todayCalorieLogs.map((log) => (
-                <div key={log.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    {log.image_url ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={log.image_url}
-                        alt={log.title}
-                        className="w-10 h-10 rounded-xl object-cover shrink-0 bg-[#F4F4F5] dark:bg-white/5"
-                      />
-                    ) : (
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                          log.type === 'burn'
-                            ? 'bg-[#F59E0B]/15 text-[#F59E0B]'
-                            : 'bg-[#10B981]/15 text-[#10B981]'
+          {/* Horizontal "Món hay ăn" 1-Tap Quick-Chips */}
+          <div className="mt-3">
+            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              Món hay ăn • Chạm 1 lần để ghi lại
+            </div>
+            <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1.5 no-scrollbar">
+              {quickMealChips.map((chip) => {
+                const isChipBusy = busyAction === `chip:${chip.title}`;
+                return (
+                  <button
+                    key={chip.title}
+                    type="button"
+                    disabled={isChipBusy}
+                    onClick={() => void handleQuickReuseMeal(chip)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition active:scale-95 ${
+                      darkMode
+                        ? 'border-white/10 bg-zinc-900/90 text-zinc-200 hover:border-emerald-500/50 hover:bg-emerald-500/10'
+                        : 'border-zinc-200 bg-zinc-50 text-zinc-800 hover:border-emerald-500/50 hover:bg-emerald-50'
+                    }`}
+                  >
+                    <Plus className="h-3 w-3 text-emerald-500" />
+                    <span>{chip.title}</span>
+                    <span className="tabular-nums text-[11px] text-zinc-400">
+                      {chip.calories} kcal
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Borderless Timeline List */}
+          <div
+            className={`mt-3 divide-y ${
+              darkMode ? 'divide-white/[0.06]' : 'divide-zinc-100'
+            }`}
+          >
+            {data.todayCalorieLogs.length === 0 ? (
+              <div className="py-8 text-center text-xs text-zinc-500">
+                Chưa có bữa ăn hoặc buổi tập nào. Bấm <strong>Quét món AI</strong> hoặc chọn nhanh ở trên.
+              </div>
+            ) : (
+              data.todayCalorieLogs.map((log) => {
+                const isEditing = editingLogId === log.id;
+                const isBurn = log.type === 'burn';
+                const timeStr = formatIsoToVn(log.created_at).slice(11, 16);
+
+                if (isEditing) {
+                  return (
+                    <div key={log.id} className="space-y-2.5 py-3">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                        <input
+                          type="text"
+                          value={logDraft.title}
+                          onChange={(e) =>
+                            setLogDraft((d) => ({ ...d, title: e.target.value }))
+                          }
+                          placeholder="Tên món / bài tập"
+                          className={`sm:col-span-6 rounded-xl border px-3 py-1.5 text-sm ${
+                            darkMode
+                              ? 'border-white/15 bg-zinc-900 text-white'
+                              : 'border-zinc-300 bg-zinc-50 text-zinc-900'
+                          }`}
+                        />
+                        <input
+                          type="number"
+                          value={logDraft.calories}
+                          onChange={(e) =>
+                            setLogDraft((d) => ({ ...d, calories: e.target.value }))
+                          }
+                          placeholder="Kcal"
+                          className={`sm:col-span-3 rounded-xl border px-3 py-1.5 text-sm tabular-nums ${
+                            darkMode
+                              ? 'border-white/15 bg-zinc-900 text-white'
+                              : 'border-zinc-300 bg-zinc-50 text-zinc-900'
+                          }`}
+                        />
+                        <div className="flex items-center justify-end gap-1.5 sm:col-span-3">
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveInlineLog(log)}
+                            disabled={busyAction === `edit:${log.id}`}
+                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            Lưu
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingLogId(null)}
+                            className="rounded-xl px-2.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-200"
+                          >
+                            Hủy
+                          </button>
+                        </div>
+                      </div>
+                      {!isBurn && (
+                        <div className="grid grid-cols-3 gap-2">
+                          {[
+                            { k: 'protein_g' as const, label: 'Đạm (g)' },
+                            { k: 'carbs_g' as const, label: 'Tinh bột (g)' },
+                            { k: 'fat_g' as const, label: 'Béo (g)' },
+                          ].map((f) => (
+                            <label key={f.k} className="block">
+                              <span className="text-[10px] uppercase tracking-wider text-zinc-400">
+                                {f.label}
+                              </span>
+                              <input
+                                type="number"
+                                value={logDraft[f.k]}
+                                onChange={(e) =>
+                                  setLogDraft((d) => ({ ...d, [f.k]: e.target.value }))
+                                }
+                                className={`mt-0.5 w-full rounded-lg border px-2 py-1 text-xs tabular-nums ${
+                                  darkMode
+                                    ? 'border-white/10 bg-zinc-900 text-white'
+                                    : 'border-zinc-200 bg-zinc-50'
+                                }`}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={log.id}
+                    className="group flex items-center justify-between gap-3 py-3"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => startEditLog(log)}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    >
+                      {log.image_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={log.image_url}
+                          alt={log.title}
+                          className="h-10 w-10 shrink-0 rounded-xl object-cover"
+                        />
+                      ) : (
+                        <div
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                            isBurn
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : darkMode
+                                ? 'bg-white/[0.06] text-zinc-300'
+                                : 'bg-zinc-100 text-zinc-600'
+                          }`}
+                        >
+                          {isBurn ? (
+                            <Flame className="h-4 w-4" />
+                          ) : (
+                            <Utensils className="h-4 w-4" />
+                          )}
+                        </div>
+                      )}
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold">{log.title}</span>
+                          <Pencil className="h-3 w-3 shrink-0 text-zinc-500 opacity-0 transition group-hover:opacity-100" />
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-2 text-[11px] tabular-nums text-zinc-400">
+                          <span>{timeStr}</span>
+                          {!isBurn && (log.protein_g > 0 || log.carbs_g > 0 || log.fat_g > 0) && (
+                            <span>
+                              P {log.protein_g}g • C {log.carbs_g}g • F {log.fat_g}g
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`text-sm font-bold tabular-nums ${
+                          isBurn ? 'text-emerald-500' : ''
                         }`}
                       >
-                        {log.type === 'burn' ? (
-                          <Flame className="w-4 h-4" />
-                        ) : (
-                          <Utensils className="w-4 h-4" />
-                        )}
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold truncate">{log.title}</p>
-                      <p className="text-[11px] text-[#71717A] tabular-nums">
-                        {formatShortTime(log.created_at)}
-                        {log.type === 'intake' && (log.protein_g > 0 || log.carbs_g > 0 || log.fat_g > 0)
-                          ? ` • P${log.protein_g} C${log.carbs_g} F${log.fat_g}`
-                          : ''}
-                      </p>
+                        {isBurn ? '-' : '+'}
+                        {log.calories.toLocaleString('vi-VN')}
+                        <span className="ml-0.5 text-[11px] font-normal text-zinc-500">kcal</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteLog(log.id)}
+                        disabled={busyAction === `del:${log.id}`}
+                        aria-label="Xóa mục nhật ký"
+                        className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-rose-500/10 hover:text-rose-500"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                    <span
-                      className={`text-sm font-bold ${
-                        log.type === 'burn' ? 'text-[#F59E0B]' : 'text-[#18181B] dark:text-[#FAFAFA]'
-                      }`}
-                    >
-                      {log.type === 'burn' ? '-' : '+'}
-                      {log.calories} kcal
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteLog('calorie', log.id)}
-                      aria-label="Xóa"
-                      className="w-7 h-7 rounded-lg text-[#71717A] hover:text-[#F43F5E] flex items-center justify-center"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-
-              {data.todayWaterLogs.map((w) => (
-                <div key={w.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-10 h-10 rounded-xl bg-[#38BDF8]/15 text-[#38BDF8] flex items-center justify-center shrink-0">
-                      <Droplets className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <p className="text-sm font-semibold">Nước lọc</p>
-                      <p className="text-[11px] text-[#71717A] tabular-nums">
-                        {formatShortTime(w.created_at)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 tabular-nums">
-                    <span className="text-sm font-bold text-[#38BDF8]">+{w.amount_ml} ml</span>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteLog('water', w.id)}
-                      aria-label="Xóa nước"
-                      className="w-7 h-7 rounded-lg text-[#71717A] hover:text-[#F43F5E] flex items-center justify-center"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                );
+              })
+            )}
+          </div>
         </section>
       </main>
 
-      {/* Floating Thumb-Zone Frosted Dock */}
-      <div className="fixed bottom-0 inset-x-0 z-30 pb-[max(1rem,env(safe-area-inset-bottom))] px-4 pointer-events-none flex justify-center">
-        <div className="pointer-events-auto flex items-center gap-2 p-1.5 rounded-full bg-white/85 dark:bg-[#111114]/85 backdrop-blur-xl border border-[#E4E4E7] dark:border-white/[0.1] shadow-xl">
+      {/* FLOATING THUMB-ZONE DOCK */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+        <div
+          className={`pointer-events-auto flex items-center gap-2 rounded-full border p-1.5 shadow-2xl backdrop-blur-xl ${
+            darkMode
+              ? 'border-white/15 bg-[#111114]/85 shadow-black/60'
+              : 'border-zinc-200 bg-white/90 shadow-zinc-900/10'
+          }`}
+        >
           <button
             type="button"
-            disabled={scanningAi}
-            onClick={() => fileRef.current?.click()}
-            className="h-11 px-5 rounded-full bg-[#10B981] hover:bg-[#059669] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 active:scale-[0.98] transition"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-2 rounded-full bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-emerald-500/25 transition hover:bg-emerald-600 active:scale-95"
           >
-            <Camera className="w-4 h-4" />
-            {scanningAi ? 'Đang quét...' : 'Quét món AI'}
+            <Camera className="h-4 w-4" />
+            Quét món AI
           </button>
           <button
             type="button"
             onClick={() => {
-              setManualType('intake');
-              setManualOpen(true);
+              setManualTitle('');
+              setManualKcal('');
+              setManualP('');
+              setManualC('');
+              setManualF('');
+              setManualModal('intake');
             }}
-            className="h-11 px-4 rounded-full bg-[#F4F4F5] dark:bg-white/[0.08] text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5"
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-semibold transition active:scale-95 ${
+              darkMode
+                ? 'bg-white/10 text-zinc-100 hover:bg-white/15'
+                : 'bg-zinc-100 text-zinc-900 hover:bg-zinc-200'
+            }`}
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="h-4 w-4" />
             Nhập tay
           </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            onChange={(e) => void handlePickMealPhoto(e)}
-            className="sr-only"
-          />
         </div>
       </div>
 
-      {/* Editable AI Scan Confirm Sheet */}
-      {aiDraft && (
+      {/* AI MEAL SCANNER RESULT MODAL */}
+      {scanOpen && (
         <div
-          onClick={() => setAiDraft(null)}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pt-[calc(env(safe-area-inset-top,20px)+12px)] sm:p-4 bg-black/65 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4"
+          style={{ paddingTop: 'calc(env(safe-area-inset-top, 20px) + 12px)' }}
         >
-          <form
-            onSubmit={handleConfirmAiMeal}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white dark:bg-[#111114] border-t sm:border border-[#E4E4E7] dark:border-white/10 rounded-t-3xl sm:rounded-2xl px-5 pt-4 pb-[max(1.75rem,env(safe-area-inset-bottom))] sm:p-5 shadow-2xl space-y-3.5 max-h-full overflow-y-auto"
+          <div
+            className={`w-full max-w-md rounded-t-3xl border p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:rounded-3xl ${
+              darkMode ? 'border-white/10 bg-[#111114]' : 'border-zinc-200 bg-white'
+            }`}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">Xác nhận món AI</h3>
+            <div className="mb-3 flex items-center justify-between">
+              <div className="inline-flex items-center gap-1.5 text-sm font-bold">
+                <Sparkles className="h-4 w-4 text-emerald-500" />
+                Phân tích bữa ăn AI
+              </div>
               <button
                 type="button"
-                onClick={() => setAiDraft(null)}
-                className="w-9 h-9 rounded-full bg-[#F4F4F5] dark:bg-white/10 flex items-center justify-center"
+                onClick={() => setScanOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10"
               >
-                <X className="w-4 h-4" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            {aiDraft.previewUrl && (
+            {scanPreviewUrl && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={aiDraft.previewUrl}
-                alt={aiDraft.dish_name}
-                className="w-full h-40 object-cover rounded-xl border border-[#E4E4E7] dark:border-white/10"
+                src={scanPreviewUrl}
+                alt="Preview"
+                className="mb-3 h-44 w-full rounded-2xl object-cover"
               />
             )}
 
-            <input
-              type="text"
-              value={aiDraft.dish_name}
-              onChange={(e) => setAiDraft((d) => d && { ...d, dish_name: e.target.value })}
-              placeholder="Tên món"
-              required
-              className="w-full h-11 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm"
-            />
+            {scanBusy && (
+              <div className="flex items-center justify-center gap-2 py-6 text-sm text-zinc-400">
+                <Loader2 className="h-4 w-4 animate-spin text-emerald-500" />
+                Gemini AI đang đọc món ăn &amp; nhãn bao bì...
+              </div>
+            )}
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                  Calo (kcal)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={aiDraft.calories}
-                  onChange={(e) => setAiDraft((d) => d && { ...d, calories: e.target.value })}
-                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm font-bold tabular-nums"
-                />
+            {scanError && (
+              <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400">
+                {scanError}
               </div>
-              <div>
-                <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                  Khối lượng (g/ml)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={aiDraft.estimated_grams}
-                  onChange={(e) => setAiDraft((d) => d && { ...d, estimated_grams: e.target.value })}
-                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm tabular-nums"
-                />
-              </div>
-            </div>
+            )}
 
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                  Đạm P (g)
+            {scanResult && !scanBusy && (
+              <div className="space-y-3">
+                <label className="block">
+                  <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                    Tên món ăn
+                  </span>
+                  <input
+                    type="text"
+                    value={scanResult.dish_name}
+                    onChange={(e) =>
+                      setScanResult((r) => (r ? { ...r, dish_name: e.target.value } : r))
+                    }
+                    className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm ${
+                      darkMode
+                        ? 'border-white/10 bg-zinc-900 text-white'
+                        : 'border-zinc-200 bg-zinc-50'
+                    }`}
+                  />
                 </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={aiDraft.protein_g}
-                  onChange={(e) => setAiDraft((d) => d && { ...d, protein_g: e.target.value })}
-                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-xs tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                  Tinh bột C (g)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={aiDraft.carbs_g}
-                  onChange={(e) => setAiDraft((d) => d && { ...d, carbs_g: e.target.value })}
-                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-xs tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                  Béo F (g)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={aiDraft.fat_g}
-                  onChange={(e) => setAiDraft((d) => d && { ...d, fat_g: e.target.value })}
-                  className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-xs tabular-nums"
-                />
-              </div>
-            </div>
 
-            <button
-              type="submit"
-              disabled={savingEntry}
-              className="w-full h-11 rounded-xl bg-[#10B981] text-white text-sm font-semibold"
-            >
-              {savingEntry ? 'Đang lưu...' : 'Lưu bữa ăn'}
-            </button>
-          </form>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  {[
+                    { k: 'calories' as const, label: 'Kcal' },
+                    { k: 'protein_g' as const, label: 'Đạm (g)' },
+                    { k: 'carbs_g' as const, label: 'Tinh bột (g)' },
+                    { k: 'fat_g' as const, label: 'Béo (g)' },
+                  ].map((field) => (
+                    <label key={field.k} className="block">
+                      <span className="text-[10px] uppercase tracking-wider text-zinc-400">
+                        {field.label}
+                      </span>
+                      <input
+                        type="number"
+                        value={scanResult[field.k]}
+                        onChange={(e) =>
+                          setScanResult((r) =>
+                            r ? { ...r, [field.k]: Number(e.target.value) || 0 } : r,
+                          )
+                        }
+                        className={`mt-1 w-full rounded-xl border px-2.5 py-2 text-sm font-semibold tabular-nums ${
+                          darkMode
+                            ? 'border-white/10 bg-zinc-900 text-white'
+                            : 'border-zinc-200 bg-zinc-50'
+                        }`}
+                      />
+                    </label>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSaveScannedMeal()}
+                  disabled={busyAction === 'save-scan'}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 py-3 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
+                >
+                  {busyAction === 'save-scan' && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Lưu vào nhật ký hôm nay
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Manual Meal / Exercise Entry Sheet */}
-      {manualOpen && (
+      {/* MANUAL INPUT MODAL (MEAL / EXERCISE / WEIGHT) */}
+      {manualModal && (
         <div
-          onClick={() => setManualOpen(false)}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pt-[calc(env(safe-area-inset-top,20px)+12px)] sm:p-4 bg-black/65 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4"
+          style={{ paddingTop: 'calc(env(safe-area-inset-top, 20px) + 12px)' }}
         >
           <form
-            onSubmit={handleSaveManual}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white dark:bg-[#111114] border-t sm:border border-[#E4E4E7] dark:border-white/10 rounded-t-3xl sm:rounded-2xl px-5 pt-4 pb-[max(1.75rem,env(safe-area-inset-bottom))] sm:p-5 shadow-2xl space-y-3.5 max-h-full overflow-y-auto"
+            onSubmit={handleManualSubmit}
+            className={`w-full max-w-md space-y-3 rounded-t-3xl border p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:rounded-3xl ${
+              darkMode ? 'border-white/10 bg-[#111114]' : 'border-zinc-200 bg-white'
+            }`}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">Thêm mục calo</h3>
+              <h3 className="text-sm font-bold">
+                {manualModal === 'weight'
+                  ? 'Ghi cân nặng mới'
+                  : manualModal === 'burn'
+                    ? 'Thêm buổi vận động'
+                    : 'Nhập món ăn thủ công'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setManualOpen(false)}
-                className="w-9 h-9 rounded-full bg-[#F4F4F5] dark:bg-white/10 flex items-center justify-center"
+                onClick={() => setManualModal(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10"
               >
-                <X className="w-4 h-4" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 bg-[#F4F4F5] dark:bg-white/[0.06] p-1 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setManualType('intake')}
-                className={`h-9 rounded-lg text-xs font-semibold ${
-                  manualType === 'intake'
-                    ? 'bg-white dark:bg-[#1E1E24] text-[#10B981]'
-                    : 'text-[#71717A]'
-                }`}
-              >
-                Ăn uống
-              </button>
-              <button
-                type="button"
-                onClick={() => setManualType('burn')}
-                className={`h-9 rounded-lg text-xs font-semibold ${
-                  manualType === 'burn'
-                    ? 'bg-white dark:bg-[#1E1E24] text-[#F59E0B]'
-                    : 'text-[#71717A]'
-                }`}
-              >
-                Tập luyện
-              </button>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {(manualType === 'intake' ? QUICK_FOOD_PRESETS : QUICK_BURN_PRESETS).map((p) => (
-                <button
-                  key={p.title}
-                  type="button"
-                  onClick={() => {
-                    setManTitle(p.title);
-                    setManCal(String(p.calories));
-                    if (manualType === 'intake') {
-                      setManP(String(p.protein_g ?? 0));
-                      setManC(String(p.carbs_g ?? 0));
-                      setManF(String(p.fat_g ?? 0));
-                    }
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-white/10 text-[11px] font-medium"
-                >
-                  {p.title} • {p.calories}
-                </button>
-              ))}
-            </div>
-
-            <input
-              type="text"
-              value={manTitle}
-              onChange={(e) => setManTitle(e.target.value)}
-              placeholder={manualType === 'intake' ? 'Tên món ăn' : 'Hoạt động (VD: Chạy bộ)'}
-              required
-              className="w-full h-11 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm"
-            />
-            <input
-              type="number"
-              min={1}
-              value={manCal}
-              onChange={(e) => setManCal(e.target.value)}
-              placeholder="Số kcal"
-              required
-              className="w-full h-11 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm tabular-nums"
-            />
-
-            {manualType === 'intake' && (
-              <div className="grid grid-cols-3 gap-2">
+            {manualModal === 'weight' ? (
+              <label className="block">
+                <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                  Cân nặng (kg)
+                </span>
                 <input
                   type="number"
-                  min={0}
-                  value={manP}
-                  onChange={(e) => setManP(e.target.value)}
-                  placeholder="P (g)"
-                  className="h-10 px-2.5 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-xs tabular-nums"
+                  step="0.1"
+                  required
+                  value={manualWeight}
+                  onChange={(e) => setManualWeight(e.target.value)}
+                  placeholder="VD: 63.5"
+                  className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-lg font-bold tabular-nums ${
+                    darkMode ? 'border-white/10 bg-zinc-900 text-white' : 'border-zinc-200 bg-zinc-50'
+                  }`}
+                  autoFocus
                 />
-                <input
-                  type="number"
-                  min={0}
-                  value={manC}
-                  onChange={(e) => setManC(e.target.value)}
-                  placeholder="C (g)"
-                  className="h-10 px-2.5 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-xs tabular-nums"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  value={manF}
-                  onChange={(e) => setManF(e.target.value)}
-                  placeholder="F (g)"
-                  className="h-10 px-2.5 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-xs tabular-nums"
-                />
-              </div>
+              </label>
+            ) : (
+              <>
+                <label className="block">
+                  <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                    {manualModal === 'burn' ? 'Hoạt động' : 'Tên món ăn'}
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={manualTitle}
+                    onChange={(e) => setManualTitle(e.target.value)}
+                    placeholder={manualModal === 'burn' ? 'VD: Chạy bộ 30p' : 'VD: Cơm tấm sườn'}
+                    className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm ${
+                      darkMode ? 'border-white/10 bg-zinc-900 text-white' : 'border-zinc-200 bg-zinc-50'
+                    }`}
+                    autoFocus
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                    Calo (kcal)
+                  </span>
+                  <input
+                    type="number"
+                    required
+                    value={manualKcal}
+                    onChange={(e) => setManualKcal(e.target.value)}
+                    placeholder="VD: 450"
+                    className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm font-semibold tabular-nums ${
+                      darkMode ? 'border-white/10 bg-zinc-900 text-white' : 'border-zinc-200 bg-zinc-50'
+                    }`}
+                  />
+                </label>
+
+                {manualModal === 'intake' && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { val: manualP, set: setManualP, label: 'Đạm (g)' },
+                      { val: manualC, set: setManualC, label: 'Tinh bột (g)' },
+                      { val: manualF, set: setManualF, label: 'Béo (g)' },
+                    ].map((f) => (
+                      <label key={f.label} className="block">
+                        <span className="text-[10px] uppercase tracking-wider text-zinc-400">
+                          {f.label}
+                        </span>
+                        <input
+                          type="number"
+                          value={f.val}
+                          onChange={(e) => f.set(e.target.value)}
+                          placeholder="0"
+                          className={`mt-1 w-full rounded-xl border px-2.5 py-2 text-xs tabular-nums ${
+                            darkMode
+                              ? 'border-white/10 bg-zinc-900 text-white'
+                              : 'border-zinc-200 bg-zinc-50'
+                          }`}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
 
             <button
               type="submit"
-              disabled={savingEntry}
-              className="w-full h-11 rounded-xl bg-[#10B981] text-white text-sm font-semibold"
+              disabled={busyAction === 'manual-submit'}
+              className="w-full rounded-xl bg-emerald-500 py-3 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
             >
-              {savingEntry ? 'Đang lưu...' : 'Lưu'}
+              Lưu ngay
             </button>
           </form>
         </div>
       )}
 
-      {/* Settings Drawer: Body Metrics + Coach 3D Studio + Wipe Data */}
+      {/* SETTINGS MODAL (TABBED: CHỈ SỐ CƠ THỂ | COACH 3D & THOẠI) */}
       {settingsOpen && (
         <div
-          onClick={() => setSettingsOpen(false)}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pt-[calc(env(safe-area-inset-top,20px)+12px)] sm:p-4 bg-black/65 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
+          style={{ paddingTop: 'calc(env(safe-area-inset-top, 20px) + 12px)' }}
         >
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white dark:bg-[#111114] border-t sm:border border-[#E4E4E7] dark:border-white/10 rounded-t-3xl sm:rounded-2xl px-5 pt-4 pb-[max(1.75rem,env(safe-area-inset-bottom))] sm:p-5 shadow-2xl space-y-4 max-h-full overflow-y-auto"
+            className={`flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border sm:rounded-3xl ${
+              darkMode ? 'border-white/10 bg-[#09090B]' : 'border-zinc-200 bg-[#FAFAFA]'
+            }`}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">Cài đặt /health</h3>
+            {/* Modal Header */}
+            <div
+              className={`flex items-center justify-between border-b px-5 py-4 ${
+                darkMode ? 'border-white/[0.08]' : 'border-zinc-200'
+              }`}
+            >
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSettingsTab('body')}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                    settingsTab === 'body'
+                      ? 'bg-emerald-500 text-white'
+                      : darkMode
+                        ? 'bg-white/5 text-zinc-400 hover:text-white'
+                        : 'bg-zinc-200/70 text-zinc-600'
+                  }`}
+                >
+                  Chỉ số cơ thể
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsTab('coach')}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                    settingsTab === 'coach'
+                      ? 'bg-emerald-500 text-white'
+                      : darkMode
+                        ? 'bg-white/5 text-zinc-400 hover:text-white'
+                        : 'bg-zinc-200/70 text-zinc-600'
+                  }`}
+                >
+                  Coach 3D &amp; Thoại
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(false)}
-                className="w-9 h-9 rounded-full bg-[#F4F4F5] dark:bg-white/10 flex items-center justify-center"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10"
               >
-                <X className="w-4 h-4" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-1 bg-[#F4F4F5] dark:bg-white/[0.06] p-1 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setSettingsTab('metrics')}
-                className={`h-9 rounded-lg text-xs font-semibold ${
-                  settingsTab === 'metrics'
-                    ? 'bg-white dark:bg-[#1E1E24] text-[#10B981]'
-                    : 'text-[#71717A]'
-                }`}
-              >
-                Chỉ số cơ thể
-              </button>
-              <button
-                type="button"
-                onClick={() => setSettingsTab('coach')}
-                className={`h-9 rounded-lg text-xs font-semibold ${
-                  settingsTab === 'coach'
-                    ? 'bg-white dark:bg-[#1E1E24] text-[#10B981]'
-                    : 'text-[#71717A]'
-                }`}
-              >
-                Coach 3D &amp; Thoại
-              </button>
-            </div>
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto p-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
+              {settingsTab === 'coach' ? (
+                <HealthCoachSettings
+                  userRole={data.me.role}
+                  appearance={data.profile?.coach_appearance}
+                  phrases={data.profile?.coach_phrases}
+                  voiceGender={data.profile?.coach_voice_gender || 'female'}
+                  globalCoach={data.globalCoach}
+                  customGlbUrl={data.profile?.custom_coach_glb_url}
+                  darkMode={darkMode}
+                  onSaved={() => void mutate()}
+                />
+              ) : (
+                <form onSubmit={handleSaveBodyProfile} className="space-y-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="block">
+                      <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                        Chiều cao (cm)
+                      </span>
+                      <input
+                        type="number"
+                        value={heightCm}
+                        onChange={(e) => setHeightCm(e.target.value)}
+                        className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm tabular-nums ${
+                          darkMode ? 'border-white/10 bg-[#111114] text-white' : 'border-zinc-200 bg-white'
+                        }`}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                        Tuổi
+                      </span>
+                      <input
+                        type="number"
+                        value={age}
+                        onChange={(e) => setAge(e.target.value)}
+                        className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm tabular-nums ${
+                          darkMode ? 'border-white/10 bg-[#111114] text-white' : 'border-zinc-200 bg-white'
+                        }`}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                        Cân hiện tại (kg)
+                      </span>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={curWeight}
+                        onChange={(e) => setCurWeight(e.target.value)}
+                        className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm tabular-nums ${
+                          darkMode ? 'border-white/10 bg-[#111114] text-white' : 'border-zinc-200 bg-white'
+                        }`}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                        Cân mục tiêu (kg)
+                      </span>
+                      <input
+                        type="number"
+                        step="0.1"
+                        value={targetWeight}
+                        onChange={(e) => setTargetWeight(e.target.value)}
+                        className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm tabular-nums ${
+                          darkMode ? 'border-white/10 bg-[#111114] text-white' : 'border-zinc-200 bg-white'
+                        }`}
+                      />
+                    </label>
+                  </div>
 
-            {settingsTab === 'coach' ? (
-              <HealthCoachSettings
-                initialAppearance={data.profile?.coach_appearance}
-                initialPhrases={data.profile?.coach_phrases}
-                customGlbUrl={data.profile?.custom_coach_glb_url}
-                onSaved={async () => {
-                  await mutate();
-                }}
-              />
-            ) : (
-              <form onSubmit={handleSaveProfile} className="space-y-3.5">
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                      Cao (cm)
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="block">
+                      <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                        Giới tính
+                      </span>
+                      <select
+                        value={gender}
+                        onChange={(e) => setGender(e.target.value as HealthGender)}
+                        className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm ${
+                          darkMode ? 'border-white/10 bg-[#111114] text-white' : 'border-zinc-200 bg-white'
+                        }`}
+                      >
+                        <option value="male">Nam</option>
+                        <option value="female">Nữ</option>
+                      </select>
                     </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={heightCm}
-                      onChange={(e) => setHeightCm(e.target.value)}
-                      className="w-full h-10 px-2.5 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                      Hiện tại (kg)
+                    <label className="block">
+                      <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                        Mức vận động
+                      </span>
+                      <select
+                        value={activityLevel}
+                        onChange={(e) => setActivityLevel(e.target.value as ActivityLevel)}
+                        className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm ${
+                          darkMode ? 'border-white/10 bg-[#111114] text-white' : 'border-zinc-200 bg-white'
+                        }`}
+                      >
+                        {ACTIVITY_LABELS.map((item) => (
+                          <option key={item.key} value={item.key}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
                     </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={curWeight}
-                      onChange={(e) => setCurWeight(e.target.value)}
-                      className="w-full h-10 px-2.5 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm tabular-nums"
-                    />
                   </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                      Mục tiêu (kg)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={targetWeight}
-                      onChange={(e) => setTargetWeight(e.target.value)}
-                      className="w-full h-10 px-2.5 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm tabular-nums"
-                    />
-                  </div>
-                </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                      Tuổi
-                    </label>
-                    <input
-                      type="number"
-                      min={10}
-                      max={110}
-                      value={age}
-                      onChange={(e) => setAge(e.target.value)}
-                      className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                      Giới tính
-                    </label>
-                    <select
-                      value={gender}
-                      onChange={(e) => setGender(e.target.value as HealthGender)}
-                      className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm"
-                    >
-                      <option value="male">Nam</option>
-                      <option value="female">Nữ</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                    Vận động
-                  </label>
-                  <select
-                    value={activity}
-                    onChange={(e) => setActivity(e.target.value as ActivityLevel)}
-                    className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm"
+                  <div
+                    className={`rounded-2xl border p-3 text-xs tabular-nums ${
+                      darkMode ? 'border-white/[0.08] bg-[#111114]' : 'border-zinc-200 bg-white'
+                    }`}
                   >
-                    {ACTIVITY_LABELS.map((item) => (
-                      <option key={item.key} value={item.key}>
-                        {item.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    BMR: <strong>{bodyPreview.bmr}</strong> • TDEE:{' '}
+                    <strong>{bodyPreview.tdee}</strong> • Gợi ý:{' '}
+                    <strong className="text-emerald-500">{bodyPreview.suggested} kcal/ngày</strong>
+                  </div>
 
-                <div className="rounded-xl bg-[#FAFAFA] dark:bg-[#09090B] border border-[#E4E4E7] dark:border-white/10 p-3 text-xs tabular-nums flex items-center justify-between">
-                  <span>
-                    BMR {previewBmr} • TDEE {previewTdee}
-                  </span>
+                  <label className="block">
+                    <span className="text-[11px] uppercase tracking-wider text-zinc-400">
+                      Mục tiêu calo thủ công (để trống = dùng gợi ý, tối thiểu {SAFE_DAILY_CALORIE_FLOOR})
+                    </span>
+                    <input
+                      type="number"
+                      value={customGoal}
+                      onChange={(e) => setCustomGoal(e.target.value)}
+                      placeholder={String(bodyPreview.suggested)}
+                      className={`mt-1 w-full rounded-xl border px-3 py-2 text-sm tabular-nums ${
+                        darkMode ? 'border-white/10 bg-[#111114] text-white' : 'border-zinc-200 bg-white'
+                      }`}
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-3 rounded-2xl border border-white/[0.08] p-3 text-xs">
+                    <span>Tự động bù trừ calo dư từ hôm qua</span>
+                    <input
+                      type="checkbox"
+                      checked={rolloverEnabled}
+                      onChange={(e) => setRolloverEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-emerald-500"
+                    />
+                  </label>
+
                   <button
-                    type="button"
-                    onClick={() => setGoalInput(String(previewSuggestedGoal))}
-                    className="font-semibold text-[#10B981]"
+                    type="submit"
+                    disabled={savingBody}
+                    className="w-full rounded-xl bg-emerald-500 py-3 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50"
                   >
-                    Gợi ý {previewSuggestedGoal} kcal
+                    {savingBody ? 'Đang lưu...' : 'Lưu chỉ số cơ thể'}
                   </button>
-                </div>
 
-                <div>
-                  <label className="block text-[10px] font-semibold text-[#71717A] mb-0.5">
-                    Mục tiêu calo/ngày (tối thiểu {SAFE_DAILY_CALORIE_FLOOR} kcal)
-                  </label>
-                  <input
-                    type="number"
-                    min={SAFE_DAILY_CALORIE_FLOOR}
-                    max={8000}
-                    value={goalInput}
-                    onChange={(e) => setGoalInput(e.target.value)}
-                    placeholder={String(previewSuggestedGoal)}
-                    className="w-full h-10 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-sm tabular-nums"
-                  />
-                </div>
-
-                <label className="flex items-center justify-between text-xs font-medium cursor-pointer">
-                  <span>Bù trừ calo vượt hôm qua (Rollover)</span>
-                  <input
-                    type="checkbox"
-                    checked={rolloverOn}
-                    onChange={(e) => setRolloverOn(e.target.checked)}
-                    className="w-4 h-4 accent-[#10B981]"
-                  />
-                </label>
-
-                <button
-                  type="submit"
-                  disabled={savingProfile}
-                  className="w-full h-11 rounded-xl bg-[#10B981] text-white text-sm font-semibold"
-                >
-                  {savingProfile ? 'Đang lưu...' : 'Lưu chỉ số'}
-                </button>
-
-                <div className="pt-2 border-t border-[#E4E4E7] dark:border-white/10">
-                  {!confirmWipe ? (
+                  <div className="flex items-center justify-between gap-3 pt-4 border-t border-white/[0.08]">
                     <button
                       type="button"
-                      onClick={() => setConfirmWipe(true)}
-                      className="w-full h-10 rounded-xl text-xs font-semibold text-[#F43F5E] hover:bg-[#F43F5E]/10"
+                      onClick={() => void handleWipeHealthData()}
+                      disabled={wiping}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-500 hover:underline"
                     >
-                      Xóa toàn bộ dữ liệu sức khỏe
+                      <Trash2 className="h-3.5 w-3.5" />
+                      {wiping ? 'Đang xóa...' : 'Xóa sạch dữ liệu sức khỏe'}
                     </button>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setConfirmWipe(false)}
-                        className="flex-1 h-10 rounded-xl border border-[#E4E4E7] dark:border-white/10 text-xs font-semibold"
-                      >
-                        Hủy
-                      </button>
-                      <button
-                        type="button"
-                        disabled={wiping}
-                        onClick={() => void handleWipeAll()}
-                        className="flex-1 h-10 rounded-xl bg-[#F43F5E] text-white text-xs font-semibold"
-                      >
-                        {wiping ? 'Đang xóa...' : 'Xóa vĩnh viễn'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </form>
-            )}
+                    <button
+                      type="button"
+                      onClick={() => void handleLogout()}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-400 hover:text-zinc-200"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      Đăng xuất
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           </div>
         </div>
       )}

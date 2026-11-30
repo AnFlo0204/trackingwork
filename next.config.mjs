@@ -8,8 +8,8 @@ const CSP_DIRECTIVES = [
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data: blob: ${SUPABASE_URL} https://*.supabase.co`,
-  `connect-src 'self' ${SUPABASE_URL} ${SUPABASE_WSS} https://*.supabase.co wss://*.supabase.co`,
-  "media-src 'self' blob:",
+  `connect-src 'self' blob: ${SUPABASE_URL} ${SUPABASE_WSS} https://*.supabase.co wss://*.supabase.co`,
+  `media-src 'self' blob: ${SUPABASE_URL} https://*.supabase.co`,
   "font-src 'self' data:",
   "object-src 'none'",
   "base-uri 'self'",
@@ -67,6 +67,9 @@ class SecurityChunkObfuscatorPlugin {
 const nextConfig = {
   productionBrowserSourceMaps: false,
   poweredByHeader: false,
+  experimental: {
+    serverComponentsExternalPackages: ['msedge-tts'],
+  },
   images: {
     unoptimized: true,
   },

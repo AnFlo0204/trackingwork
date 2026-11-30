@@ -1,345 +1,866 @@
 'use client';
 
-import { useRef, useState, type ChangeEvent } from 'react';
-import { Play, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import {
+  Check,
+  Globe,
+  Loader2,
+  Music,
+  Play,
+  Plus,
+  RotateCcw,
+  ShieldCheck,
+  Square,
+  Trash2,
+  Upload,
+  Volume2,
+} from 'lucide-react';
+import { coachVoiceEngine } from '@/lib/coachVoicePlayer';
 import {
   DEFAULT_COACH_APPEARANCE,
   DEFAULT_COACH_PHRASES,
+  DEFAULT_GLOBAL_COACH_CONFIG,
   type CoachAppearance,
   type CoachMood,
+  type CoachPhraseEntry,
   type CoachPhrases,
+  type CoachVoiceGender,
+  type GlobalCoachConfig,
 } from '@/lib/healthTypes';
 import { signedFetch } from '@/lib/requestSigner';
-import { speakCoachPhrase } from './CoachCharacter3D';
+
+const CoachCharacter3DPreview = dynamic(() => import('./CoachCharacter3D'), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-[248px] items-center justify-center rounded-[22px] border border-white/10 bg-zinc-900/50 text-xs text-zinc-400">
+      Đang tải sân khấu 3D...
+    </div>
+  ),
+});
 
 interface HealthCoachSettingsProps {
-  initialAppearance?: CoachAppearance | null;
-  initialPhrases?: CoachPhrases | null;
+  userRole: string;
+  appearance?: CoachAppearance | null;
+  phrases?: CoachPhrases | null;
+  voiceGender?: CoachVoiceGender;
+  globalCoach?: GlobalCoachConfig | null;
   customGlbUrl?: string | null;
-  onSaved: () => Promise<void>;
+  darkMode?: boolean;
+  onSaved: () => Promise<void> | void;
 }
 
-const SKIN_SWATCHES = ['#FDE2C8', '#F1C27D', '#D99B66', '#9C623E'];
-const OUTFIT_SWATCHES = ['#10B981', '#0284C7', '#6366F1', '#F43F5E', '#18181B'];
-const HAIR_SWATCHES = ['#1F2937', '#78350F', '#D97706', '#E4E4E7'];
+const MOOD_TABS: Array<{ key: CoachMood; label: string }> = [
+  { key: 'over_calories', label: 'Lố calo' },
+  { key: 'weight_up', label: 'Tăng cân' },
+  { key: 'lazy_log', label: 'Chưa ghi' },
+  { key: 'on_track', label: 'Đúng hướng' },
+];
+
+const SKIN_SWATCHES = ['#FDE2C8', '#F1C27D', '#E0AC69', '#C68642', '#8D5524'];
+const OUTFIT_SWATCHES = ['#10B981', '#0EA5E9', '#F43F5E', '#F59E0B', '#6366F1', '#18181B'];
+const HAIR_SWATCHES = ['#1F2937', '#451A03', '#92400E', '#D97706', '#E4E4E7'];
 const ACCESSORIES: Array<{ key: CoachAppearance['accessory']; label: string }> = [
   { key: 'headband', label: 'Băng đô' },
   { key: 'glasses', label: 'Kính' },
-  { key: 'whistle', label: 'Còi' },
-  { key: 'none', label: 'Trống' },
-];
-
-const MOOD_TABS: Array<{ key: CoachMood; label: string }> = [
-  { key: 'on_track', label: 'Đúng hướng' },
-  { key: 'over_calories', label: 'Vượt calo' },
-  { key: 'weight_up', label: 'Cân tăng' },
-  { key: 'lazy_log', label: 'Lười ghi' },
+  { key: 'whistle', label: 'Còi HLV' },
+  { key: 'none', label: 'Không' },
 ];
 
 export function HealthCoachSettings({
-  initialAppearance,
-  initialPhrases,
+  userRole,
+  appearance,
+  phrases,
+  voiceGender = 'female',
+  globalCoach,
   customGlbUrl,
+  darkMode = true,
   onSaved,
 }: HealthCoachSettingsProps) {
-  const [appearance, setAppearance] = useState<CoachAppearance>(
-    initialAppearance || { ...DEFAULT_COACH_APPEARANCE },
-  );
-  const [phrases, setPhrases] = useState<CoachPhrases>(
-    initialPhrases || {
-      over_calories: [...DEFAULT_COACH_PHRASES.over_calories],
-      weight_up: [...DEFAULT_COACH_PHRASES.weight_up],
-      lazy_log: [...DEFAULT_COACH_PHRASES.lazy_log],
-      on_track: [...DEFAULT_COACH_PHRASES.on_track],
-    },
-  );
-  const [activeMood, setActiveMood] = useState<CoachMood>('on_track');
-  const [newPhrase, setNewPhrase] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [uploadingGlb, setUploadingGlb] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const glbInputRef = useRef<HTMLInputElement | null>(null);
+  const isAdmin = userRole === 'admin';
+  const safeGlobal = globalCoach || DEFAULT_GLOBAL_COACH_CONFIG;
 
-  async function saveCoachState(nextApp: CoachAppearance, nextPhr: CoachPhrases) {
-    setSaving(true);
+  const [draftAppearance, setDraftAppearance] = useState<CoachAppearance>(
+    appearance || DEFAULT_COACH_APPEARANCE,
+  );
+  const [draftPhrases, setDraftPhrases] = useState<CoachPhrases>(
+    phrases || DEFAULT_COACH_PHRASES,
+  );
+  const [draftVoiceGender, setDraftVoiceGender] = useState<CoachVoiceGender>(voiceGender);
+  const [activeMood, setActiveMood] = useState<CoachMood>('over_calories');
+  const [newPhraseText, setNewPhraseText] = useState('');
+
+  // Personal saving / audio state
+  const [savingPersonal, setSavingPersonal] = useState(false);
+  const [uploadingAudioId, setUploadingAudioId] = useState<string | null>(null);
+  const [playingId, setPlayingId] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Admin Global 3D Sync state
+  const [adminScale, setAdminScale] = useState<number>(safeGlobal.model_scale ?? 1.0);
+  const [adminYOffset, setAdminYOffset] = useState<number>(safeGlobal.model_y_offset ?? 0.0);
+  const [pendingGlbFile, setPendingGlbFile] = useState<File | null>(null);
+  const [pendingGlbPreviewUrl, setPendingGlbPreviewUrl] = useState<string | null>(null);
+  const [syncingGlobal, setSyncingGlobal] = useState(false);
+  const [adminMsg, setAdminMsg] = useState<string | null>(null);
+  const [adminErr, setAdminErr] = useState<string | null>(null);
+  const globalGlbInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setDraftAppearance(appearance || DEFAULT_COACH_APPEARANCE);
+  }, [appearance]);
+
+  useEffect(() => {
+    if (phrases) setDraftPhrases(phrases);
+  }, [phrases]);
+
+  useEffect(() => {
+    setDraftVoiceGender(voiceGender);
+  }, [voiceGender]);
+
+  useEffect(() => {
+    setAdminScale(safeGlobal.model_scale ?? 1.0);
+    setAdminYOffset(safeGlobal.model_y_offset ?? 0.0);
+  }, [safeGlobal.model_scale, safeGlobal.model_y_offset]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingGlbPreviewUrl) URL.revokeObjectURL(pendingGlbPreviewUrl);
+      coachVoiceEngine.stop();
+    };
+  }, [pendingGlbPreviewUrl]);
+
+  const cardClass = darkMode
+    ? 'rounded-2xl border border-white/[0.07] bg-[#111114] p-4'
+    : 'rounded-2xl border border-zinc-200 bg-white p-4';
+
+  const inputClass = darkMode
+    ? 'w-full rounded-xl border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none'
+    : 'w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-emerald-500 focus:outline-none';
+
+  // --- Admin Global .GLB Handlers ---
+  const handleSelectGlobalGlb = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAdminErr(null);
+    setAdminMsg(null);
+
+    if (!file.name.toLowerCase().endsWith('.glb')) {
+      setAdminErr('Vui lòng chọn tệp mô hình 3D định dạng .glb.');
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      setAdminErr('Dung lượng tệp .glb vượt quá giới hạn 25MB.');
+      return;
+    }
+
+    if (pendingGlbPreviewUrl) URL.revokeObjectURL(pendingGlbPreviewUrl);
+    const preview = URL.createObjectURL(file);
+    setPendingGlbFile(file);
+    setPendingGlbPreviewUrl(preview);
+  };
+
+  const handlePublishGlobalGlb = async () => {
+    setSyncingGlobal(true);
+    setAdminErr(null);
+    setAdminMsg(null);
+    try {
+      let uploadedStoragePath: string | null = null;
+
+      if (pendingGlbFile) {
+        // Step 1: Request signed upload URL (bypasses Vercel 4.5MB limit for files up to 25MB)
+        const initRes = await signedFetch('/api/health/global-coach', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'create_upload_url',
+            fileName: pendingGlbFile.name,
+            fileSize: pendingGlbFile.size,
+          }),
+        });
+        const initJson = (await initRes.json()) as {
+          signedUrl?: string;
+          storagePath?: string;
+          error?: string;
+        };
+        if (!initRes.ok || !initJson.signedUrl || !initJson.storagePath) {
+          throw new Error(initJson.error || 'Không tạo được đường dẫn tải tệp .glb.');
+        }
+
+        // Step 2: PUT binary directly to Supabase Storage public bucket
+        const putRes = await fetch(initJson.signedUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'model/gltf-binary' },
+          body: pendingGlbFile,
+        });
+        if (!putRes.ok) {
+          throw new Error(`Tải tệp .glb lên kho lưu trữ thất bại (${putRes.status}).`);
+        }
+        uploadedStoragePath = initJson.storagePath;
+      }
+
+      // Step 3: Publish global_3d_coach config with cache-busting ?v=timestamp
+      const pubRes = await signedFetch('/api/health/global-coach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'publish',
+          storagePath: uploadedStoragePath,
+          model_scale: adminScale,
+          model_y_offset: adminYOffset,
+        }),
+      });
+      const pubJson = (await pubRes.json()) as { error?: string };
+      if (!pubRes.ok) {
+        throw new Error(pubJson.error || 'Đồng bộ thất bại.');
+      }
+
+      setPendingGlbFile(null);
+      if (pendingGlbPreviewUrl) {
+        URL.revokeObjectURL(pendingGlbPreviewUrl);
+        setPendingGlbPreviewUrl(null);
+      }
+      setAdminMsg('Đã đồng bộ Model 3D toàn web! Mọi thành viên sẽ thấy ngay.');
+      await onSaved();
+    } catch (err) {
+      setAdminErr(err instanceof Error ? err.message : 'Lỗi đồng bộ Model 3D.');
+    } finally {
+      setSyncingGlobal(false);
+    }
+  };
+
+  const handleResetGlobalGlb = async () => {
+    setSyncingGlobal(true);
+    setAdminErr(null);
+    setAdminMsg(null);
+    try {
+      const res = await signedFetch('/api/health/global-coach', { method: 'DELETE' });
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error || 'Không thể gỡ model toàn web.');
+      setPendingGlbFile(null);
+      if (pendingGlbPreviewUrl) {
+        URL.revokeObjectURL(pendingGlbPreviewUrl);
+        setPendingGlbPreviewUrl(null);
+      }
+      setAdminScale(1.0);
+      setAdminYOffset(0.0);
+      setAdminMsg('Đã gỡ Model 3D toàn web, trở về Trainer 3D mặc định.');
+      await onSaved();
+    } catch (err) {
+      setAdminErr(err instanceof Error ? err.message : 'Lỗi khi gỡ model.');
+    } finally {
+      setSyncingGlobal(false);
+    }
+  };
+
+  // --- Personal Coach Phrases & Audio Handlers ---
+  const handlePreviewVoice = async (entry: CoachPhraseEntry) => {
+    setErrorMsg(null);
+    if (playingId === entry.id) {
+      coachVoiceEngine.stop();
+      setPlayingId(null);
+      return;
+    }
+    setPlayingId(entry.id);
+    await coachVoiceEngine.speak({
+      text: entry.text,
+      audioUrl: entry.audioUrl || null,
+      voiceGender: draftVoiceGender,
+      onEnd: () => setPlayingId((prev) => (prev === entry.id ? null : prev)),
+      onError: (msg) => {
+        setPlayingId(null);
+        setErrorMsg(msg);
+      },
+    });
+  };
+
+  const handlePhraseTextChange = (mood: CoachMood, id: string, nextText: string) => {
+    setDraftPhrases((prev) => ({
+      ...prev,
+      [mood]: prev[mood].map((item) => (item.id === id ? { ...item, text: nextText } : item)),
+    }));
+  };
+
+  const handleAddPhrase = () => {
+    const clean = newPhraseText.trim();
+    if (!clean) return;
+    const entry: CoachPhraseEntry = {
+      id: `${activeMood}-${Date.now().toString(36)}`,
+      text: clean.slice(0, 220),
+      audioPath: null,
+      audioUrl: null,
+    };
+    setDraftPhrases((prev) => ({
+      ...prev,
+      [activeMood]: [...prev[activeMood], entry].slice(0, 12),
+    }));
+    setNewPhraseText('');
+  };
+
+  const handleDeletePhrase = async (mood: CoachMood, entry: CoachPhraseEntry) => {
+    if (draftPhrases[mood].length <= 1) {
+      setErrorMsg('Cần giữ lại ít nhất 1 lời thoại cho mỗi trạng thái.');
+      return;
+    }
+    if (entry.audioPath) {
+      await signedFetch('/api/health/coach-audio', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audioPath: entry.audioPath }),
+      }).catch(() => undefined);
+    }
+    setDraftPhrases((prev) => ({
+      ...prev,
+      [mood]: prev[mood].filter((item) => item.id !== entry.id),
+    }));
+  };
+
+  const handleUploadPhraseAudio = async (
+    mood: CoachMood,
+    entry: CoachPhraseEntry,
+    e: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    if (file.size > 3 * 1024 * 1024) {
+      setErrorMsg('Tệp âm thanh vượt quá giới hạn 3MB.');
+      return;
+    }
+
+    setUploadingAudioId(entry.id);
+    try {
+      const fd = new FormData();
+      fd.set('audio', file, file.name);
+      const res = await signedFetch('/api/health/coach-audio', {
+        method: 'POST',
+        body: fd,
+      });
+      const json = (await res.json()) as {
+        audioPath?: string;
+        audioUrl?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.audioPath) {
+        throw new Error(json.error || 'Tải tệp âm thanh thất bại.');
+      }
+
+      if (entry.audioPath) {
+        await signedFetch('/api/health/coach-audio', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ audioPath: entry.audioPath }),
+        }).catch(() => undefined);
+      }
+
+      const nextPhrases: CoachPhrases = {
+        ...draftPhrases,
+        [mood]: draftPhrases[mood].map((item) =>
+          item.id === entry.id
+            ? { ...item, audioPath: json.audioPath || null, audioUrl: json.audioUrl || null }
+            : item,
+        ),
+      };
+      setDraftPhrases(nextPhrases);
+
+      // Immediately persist audioPath into private profile
+      await signedFetch('/api/health/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'coach',
+          coach_phrases: nextPhrases,
+          coach_appearance: draftAppearance,
+          coach_voice_gender: draftVoiceGender,
+        }),
+      });
+      setStatusMsg('Đã gắn tệp âm thanh riêng tư cho câu thoại.');
+      await onSaved();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Lỗi tải âm thanh.');
+    } finally {
+      setUploadingAudioId(null);
+    }
+  };
+
+  const handleRemovePhraseAudio = async (mood: CoachMood, entry: CoachPhraseEntry) => {
+    if (!entry.audioPath) return;
+    setUploadingAudioId(entry.id);
+    try {
+      await signedFetch('/api/health/coach-audio', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audioPath: entry.audioPath }),
+      });
+      const nextPhrases: CoachPhrases = {
+        ...draftPhrases,
+        [mood]: draftPhrases[mood].map((item) =>
+          item.id === entry.id ? { ...item, audioPath: null, audioUrl: null } : item,
+        ),
+      };
+      setDraftPhrases(nextPhrases);
+      await signedFetch('/api/health/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'coach',
+          coach_phrases: nextPhrases,
+          coach_appearance: draftAppearance,
+          coach_voice_gender: draftVoiceGender,
+        }),
+      });
+      await onSaved();
+    } finally {
+      setUploadingAudioId(null);
+    }
+  };
+
+  const handleSavePersonalCoach = async () => {
+    setSavingPersonal(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
     try {
       const res = await signedFetch('/api/health/profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: 'coach',
-          coach_appearance: nextApp,
-          coach_phrases: nextPhr,
+          coach_phrases: draftPhrases,
+          coach_appearance: draftAppearance,
+          coach_voice_gender: draftVoiceGender,
         }),
       });
-      if (res.ok) {
-        setMsg('Đã lưu Coach 3D');
-        setTimeout(() => setMsg(null), 2500);
-        await onSaved();
-      }
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function updatePhraseItem(idx: number, val: string) {
-    setPhrases((prev) => {
-      const copy = [...prev[activeMood]];
-      copy[idx] = val;
-      return { ...prev, [activeMood]: copy };
-    });
-  }
-
-  function deletePhraseItem(idx: number) {
-    setPhrases((prev) => {
-      const copy = prev[activeMood].filter((_, i) => i !== idx);
-      return {
-        ...prev,
-        [activeMood]: copy.length > 0 ? copy : [...DEFAULT_COACH_PHRASES[activeMood]],
-      };
-    });
-  }
-
-  function addPhraseItem() {
-    const clean = newPhrase.trim();
-    if (!clean) return;
-    setPhrases((prev) => ({
-      ...prev,
-      [activeMood]: [clean, ...prev[activeMood]],
-    }));
-    setNewPhrase('');
-  }
-
-  async function handleUploadGlb(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setUploadingGlb(true);
-    try {
-      const fd = new FormData();
-      fd.append('model', file);
-      const res = await signedFetch('/api/health/coach-model', {
-        method: 'POST',
-        body: fd,
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setMsg(json?.error || 'Lỗi tải tệp .glb');
-        return;
-      }
-      setMsg('Đã nạp mô hình .glb');
+      const json = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(json.error || 'Không thể lưu tùy chỉnh Coach.');
+      setStatusMsg('Đã lưu giọng nói & lời thoại cá nhân của bạn!');
       await onSaved();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Lỗi lưu cài đặt Coach.');
     } finally {
-      setUploadingGlb(false);
+      setSavingPersonal(false);
     }
-  }
+  };
 
-  async function handleResetGlb() {
-    setUploadingGlb(true);
-    try {
-      await signedFetch('/api/health/coach-model', { method: 'DELETE' });
-      setMsg('Đã quay về Coach mặc định');
-      await onSaved();
-    } finally {
-      setUploadingGlb(false);
-    }
-  }
+  const previewGlobalConfig: GlobalCoachConfig = {
+    glb_url: pendingGlbPreviewUrl || safeGlobal.glb_url,
+    version_timestamp: safeGlobal.version_timestamp,
+    model_scale: adminScale,
+    model_y_offset: adminYOffset,
+  };
 
   return (
     <div className="space-y-4">
-      {msg && (
-        <div className="rounded-xl bg-[#10B981]/10 border border-[#10B981]/30 px-3 py-2 text-xs font-semibold text-[#10B981]">
-          {msg}
-        </div>
-      )}
-
-      {/* Live Appearance Swatches */}
-      <div className="space-y-2.5">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-          Ngoại hình Coach 3D
-        </p>
-
-        <div className="grid grid-cols-3 gap-2 text-[11px]">
-          <div>
-            <span className="text-[#71717A] block mb-1">Da</span>
-            <div className="flex gap-1.5">
-              {SKIN_SWATCHES.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setAppearance((a) => ({ ...a, skinTone: c }))}
-                  style={{ backgroundColor: c }}
-                  className={`w-6 h-6 rounded-full border-2 ${
-                    appearance.skinTone === c ? 'border-[#10B981] scale-110' : 'border-transparent'
-                  }`}
-                />
-              ))}
+      {/* ADMIN-ONLY GLOBAL 3D MODEL SYNC PANEL */}
+      {isAdmin && (
+        <div
+          className={`rounded-2xl border p-4 ${
+            darkMode
+              ? 'border-emerald-500/30 bg-emerald-950/20'
+              : 'border-emerald-200 bg-emerald-50/70'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-500">
+                <Globe className="h-3.5 w-3.5" />
+                Quản trị: Đồng bộ Model 3D toàn web
+              </div>
+              <p className={`mt-1 text-xs ${darkMode ? 'text-zinc-400' : 'text-zinc-600'}`}>
+                Tải tệp <code className="font-mono">.glb</code> (≤ 25MB), chỉnh tỷ lệ & độ cao trực tiếp rồi đồng bộ cho mọi tài khoản. Không truy cập dữ liệu sức khỏe cá nhân.
+              </p>
             </div>
+            <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-500" />
           </div>
 
-          <div>
-            <span className="text-[#71717A] block mb-1">Áo</span>
-            <div className="flex gap-1.5 flex-wrap">
-              {OUTFIT_SWATCHES.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setAppearance((a) => ({ ...a, outfitColor: c }))}
-                  style={{ backgroundColor: c }}
-                  className={`w-6 h-6 rounded-full border-2 ${
-                    appearance.outfitColor === c ? 'border-white ring-2 ring-[#10B981]' : 'border-transparent'
-                  }`}
-                />
-              ))}
-            </div>
+          <div className="mt-3">
+            <CoachCharacter3DPreview
+              mood={activeMood}
+              appearance={draftAppearance}
+              phrases={draftPhrases}
+              voiceGender={draftVoiceGender}
+              globalCoach={previewGlobalConfig}
+              customGlbUrl={customGlbUrl}
+              overrideScale={adminScale}
+              overrideYOffset={adminYOffset}
+              compact
+              darkMode={darkMode}
+            />
           </div>
 
-          <div>
-            <span className="text-[#71717A] block mb-1">Tóc</span>
-            <div className="flex gap-1.5">
-              {HAIR_SWATCHES.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setAppearance((a) => ({ ...a, hairColor: c }))}
-                  style={{ backgroundColor: c }}
-                  className={`w-6 h-6 rounded-full border-2 ${
-                    appearance.hairColor === c ? 'border-[#10B981] scale-110' : 'border-transparent'
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 flex-wrap pt-1">
-          {ACCESSORIES.map((acc) => (
-            <button
-              key={acc.key}
-              type="button"
-              onClick={() => setAppearance((a) => ({ ...a, accessory: acc.key }))}
-              className={`h-8 px-2.5 rounded-lg text-xs font-medium border transition ${
-                appearance.accessory === acc.key
-                  ? 'border-[#10B981] bg-[#10B981]/10 text-[#10B981]'
-                  : 'border-[#E4E4E7] dark:border-white/10 text-[#71717A]'
-              }`}
-            >
-              {acc.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Private Vietnamese Phrase Dictionary */}
-      <div className="space-y-2.5 pt-2 border-t border-[#E4E4E7] dark:border-white/[0.07]">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-          Từ điển câu thoại riêng tư
-        </p>
-
-        <div className="grid grid-cols-4 gap-1 bg-black/[0.04] dark:bg-white/[0.04] p-1 rounded-xl">
-          {MOOD_TABS.map((m) => (
-            <button
-              key={m.key}
-              type="button"
-              onClick={() => setActiveMood(m.key)}
-              className={`h-8 rounded-lg text-[11px] font-semibold transition ${
-                activeMood === m.key
-                  ? 'bg-white dark:bg-[#1E1E24] text-[#10B981] shadow-xs'
-                  : 'text-[#71717A]'
-              }`}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex gap-1.5">
-          <input
-            type="text"
-            value={newPhrase}
-            onChange={(e) => setNewPhrase(e.target.value)}
-            placeholder="Thêm câu nhắc mới..."
-            className="flex-1 h-9 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-xs"
-          />
-          <button
-            type="button"
-            onClick={addPhraseItem}
-            className="h-9 px-3 rounded-xl bg-[#10B981] text-white text-xs font-semibold inline-flex items-center gap-1"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Thêm
-          </button>
-        </div>
-
-        <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
-          {phrases[activeMood].map((txt, idx) => (
-            <div key={idx} className="flex items-center gap-1.5">
+          <div className="mt-3 space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
               <input
-                type="text"
-                value={txt}
-                onChange={(e) => updatePhraseItem(idx, e.target.value)}
-                className="flex-1 h-9 px-2.5 rounded-lg border border-[#E4E4E7] dark:border-white/10 bg-[#FAFAFA] dark:bg-[#09090B] text-xs"
+                ref={globalGlbInputRef}
+                type="file"
+                accept=".glb,model/gltf-binary"
+                className="hidden"
+                onChange={handleSelectGlobalGlb}
               />
               <button
                 type="button"
-                onClick={() => speakCoachPhrase(txt)}
-                aria-label="Nghe thử"
-                className="w-8 h-9 rounded-lg border border-[#E4E4E7] dark:border-white/10 flex items-center justify-center text-[#10B981]"
+                onClick={() => globalGlbInputRef.current?.click()}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  darkMode
+                    ? 'border-white/15 bg-white/10 text-zinc-100 hover:bg-white/15'
+                    : 'border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-100'
+                }`}
               >
-                <Play className="w-3.5 h-3.5" />
+                <Upload className="h-3.5 w-3.5" />
+                {pendingGlbFile ? pendingGlbFile.name : 'Chọn file .glb (≤ 25MB)'}
               </button>
-              <button
-                type="button"
-                onClick={() => deletePhraseItem(idx)}
-                aria-label="Xóa câu"
-                className="w-8 h-9 rounded-lg text-[#71717A] hover:text-[#F43F5E] flex items-center justify-center"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+
+              {safeGlobal.glb_url && (
+                <button
+                  type="button"
+                  onClick={handleResetGlobalGlb}
+                  disabled={syncingGlobal}
+                  className="inline-flex items-center gap-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-500 hover:bg-rose-500/20 disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Đặt lại mặc định
+                </button>
+              )}
             </div>
-          ))}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <span>Scale (Tỷ lệ)</span>
+                  <span className="tabular-nums text-emerald-500">{adminScale.toFixed(2)}x</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.4}
+                  max={2.5}
+                  step={0.05}
+                  value={adminScale}
+                  onChange={(e) => setAdminScale(Number(e.target.value))}
+                  className="w-full accent-emerald-500"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <span>Vertical Offset (Y)</span>
+                  <span className="tabular-nums text-emerald-500">
+                    {adminYOffset >= 0 ? `+${adminYOffset.toFixed(2)}` : adminYOffset.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-1.5}
+                  max={1.5}
+                  step={0.05}
+                  value={adminYOffset}
+                  onChange={(e) => setAdminYOffset(Number(e.target.value))}
+                  className="w-full accent-emerald-500"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handlePublishGlobalGlb}
+              disabled={syncingGlobal || (!pendingGlbFile && !safeGlobal.glb_url)}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-600 disabled:opacity-50"
+            >
+              {syncingGlobal ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Globe className="h-4 w-4" />
+              )}
+              {syncingGlobal ? 'Đang tải & đồng bộ toàn web...' : 'Đồng bộ toàn web'}
+            </button>
+
+            {adminMsg && <p className="text-xs font-medium text-emerald-500">{adminMsg}</p>}
+            {adminErr && <p className="text-xs font-medium text-rose-500">{adminErr}</p>}
+          </div>
+        </div>
+      )}
+
+      {/* VIETNAMESE NEURAL VOICE SELECTOR */}
+      <div className={cardClass}>
+        <div className="mb-2.5 flex items-center justify-between">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+            Giọng đọc tiếng Việt AI (Neural TTS)
+          </span>
+          <Volume2 className="h-4 w-4 text-emerald-500" />
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setDraftVoiceGender('female')}
+            className={`rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition ${
+              draftVoiceGender === 'female'
+                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                : darkMode
+                  ? 'border-white/10 bg-zinc-900 text-zinc-300'
+                  : 'border-zinc-200 bg-zinc-50 text-zinc-700'
+            }`}
+          >
+            <div>Nữ • Hoài My</div>
+            <div className="mt-0.5 text-[10px] font-normal opacity-75">vi-VN-HoaiMyNeural (+5%)</div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDraftVoiceGender('male')}
+            className={`rounded-xl border px-3 py-2.5 text-left text-xs font-semibold transition ${
+              draftVoiceGender === 'male'
+                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                : darkMode
+                  ? 'border-white/10 bg-zinc-900 text-zinc-300'
+                  : 'border-zinc-200 bg-zinc-50 text-zinc-700'
+            }`}
+          >
+            <div>Nam • Nam Minh</div>
+            <div className="mt-0.5 text-[10px] font-normal opacity-75">vi-VN-NamMinhNeural</div>
+          </button>
         </div>
       </div>
 
-      {/* Optional Custom .GLB Upload */}
-      <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#E4E4E7] dark:border-white/[0.07]">
-        <button
-          type="button"
-          disabled={uploadingGlb}
-          onClick={() => glbInputRef.current?.click()}
-          className="h-9 px-3 rounded-xl border border-[#E4E4E7] dark:border-white/10 text-xs font-medium inline-flex items-center gap-1.5"
-        >
-          <Upload className="w-3.5 h-3.5" />
-          {uploadingGlb ? 'Đang tải...' : 'Nạp mô hình .GLB'}
-        </button>
-        {customGlbUrl && (
+      {/* PRIVATE PHRASE DICTIONARY + CUSTOM .MP3/.M4A PER PHRASE */}
+      <div className={cardClass}>
+        <div className="mb-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+            Lời thoại & Ghi âm riêng tư (.mp3 / .m4a ≤ 3MB)
+          </div>
+          <p className="mt-0.5 text-[11px] text-zinc-500">
+            Chỉ lưu riêng cho tài khoản của bạn. Nếu gắn file ghi âm, Coach sẽ phát giọng thật của bạn và nhép môi theo âm lượng thực tế.
+          </p>
+        </div>
+
+        <div className="mb-3 grid grid-cols-4 gap-1.5">
+          {MOOD_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setActiveMood(tab.key)}
+              className={`rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
+                activeMood === tab.key
+                  ? 'bg-emerald-500 text-white'
+                  : darkMode
+                    ? 'bg-zinc-900 text-zinc-400 hover:text-zinc-200'
+                    : 'bg-zinc-100 text-zinc-600 hover:text-zinc-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="space-y-2.5">
+          {(draftPhrases[activeMood] || []).map((entry) => {
+            const isPlayingThis = playingId === entry.id;
+            const isUploadingThis = uploadingAudioId === entry.id;
+            return (
+              <div
+                key={entry.id}
+                className={`rounded-xl border p-2.5 ${
+                  darkMode ? 'border-white/[0.08] bg-zinc-900/70' : 'border-zinc-200 bg-zinc-50'
+                }`}
+              >
+                <input
+                  type="text"
+                  value={entry.text}
+                  onChange={(e) => handlePhraseTextChange(activeMood, entry.id, e.target.value)}
+                  maxLength={220}
+                  className={inputClass}
+                />
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handlePreviewVoice(entry)}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                        isPlayingThis
+                          ? 'bg-emerald-500 text-white'
+                          : darkMode
+                            ? 'bg-white/10 text-zinc-200 hover:bg-white/15'
+                            : 'bg-zinc-200 text-zinc-800 hover:bg-zinc-300'
+                      }`}
+                    >
+                      {isPlayingThis ? <Square className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                      {isPlayingThis ? 'Dừng' : 'Nghe thử'}
+                    </button>
+
+                    <label
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                        entry.audioPath
+                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+                          : darkMode
+                            ? 'border-white/10 bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                            : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100'
+                      }`}
+                    >
+                      {isUploadingThis ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Music className="h-3 w-3" />
+                      )}
+                      {entry.audioPath ? 'Đổi .mp3/.m4a' : 'Gắn .mp3/.m4a'}
+                      <input
+                        type="file"
+                        accept=".mp3,.m4a,audio/mpeg,audio/mp4,audio/aac"
+                        className="hidden"
+                        disabled={isUploadingThis}
+                        onChange={(e) => void handleUploadPhraseAudio(activeMood, entry, e)}
+                      />
+                    </label>
+
+                    {entry.audioPath && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRemovePhraseAudio(activeMood, entry)}
+                        className="text-[11px] font-medium text-rose-400 hover:underline"
+                      >
+                        Gỡ âm thanh
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleDeletePhrase(activeMood, entry)}
+                    aria-label="Xóa câu thoại"
+                    className="rounded-lg p-1.5 text-zinc-500 hover:bg-rose-500/10 hover:text-rose-500"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-3 flex gap-2">
+          <input
+            type="text"
+            value={newPhraseText}
+            onChange={(e) => setNewPhraseText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAddPhrase();
+              }
+            }}
+            placeholder="Thêm câu nhắc nhở tiếng Việt mới..."
+            className={inputClass}
+          />
           <button
             type="button"
-            disabled={uploadingGlb}
-            onClick={() => void handleResetGlb()}
-            className="h-9 px-3 rounded-xl text-xs font-medium text-[#F59E0B] inline-flex items-center gap-1"
+            onClick={handleAddPhrase}
+            className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-zinc-800 px-3 py-2 text-xs font-semibold text-white hover:bg-zinc-700"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            Mặc định
+            <Plus className="h-3.5 w-3.5" />
+            Thêm
           </button>
-        )}
-        <input
-          ref={glbInputRef}
-          type="file"
-          accept=".glb,model/gltf-binary"
-          onChange={(e) => void handleUploadGlb(e)}
-          className="sr-only"
-        />
+        </div>
       </div>
 
+      {/* DEFAULT 3D TRAINER APPEARANCE (used when no global/custom .glb is active) */}
+      {!safeGlobal.glb_url && (
+        <div className={cardClass}>
+          <div className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+            Ngoại hình Coach 3D mặc định
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <div className="mb-1.5 text-[11px] text-zinc-400">Màu áo tập</div>
+              <div className="flex gap-2">
+                {OUTFIT_SWATCHES.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setDraftAppearance((p) => ({ ...p, outfitColor: c }))}
+                    className={`h-7 w-7 rounded-full border-2 transition ${
+                      draftAppearance.outfitColor === c ? 'scale-110 border-white' : 'border-transparent'
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="mb-1.5 text-[11px] text-zinc-400">Màu da</div>
+                <div className="flex gap-1.5">
+                  {SKIN_SWATCHES.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setDraftAppearance((p) => ({ ...p, skinTone: c }))}
+                      className={`h-6 w-6 rounded-full border-2 transition ${
+                        draftAppearance.skinTone === c ? 'scale-110 border-emerald-400' : 'border-transparent'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-[11px] text-zinc-400">Màu tóc</div>
+                <div className="flex gap-1.5">
+                  {HAIR_SWATCHES.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setDraftAppearance((p) => ({ ...p, hairColor: c }))}
+                      className={`h-6 w-6 rounded-full border-2 transition ${
+                        draftAppearance.hairColor === c ? 'scale-110 border-emerald-400' : 'border-transparent'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1.5 text-[11px] text-zinc-400">Phụ kiện</div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {ACCESSORIES.map((acc) => (
+                  <button
+                    key={acc.key}
+                    type="button"
+                    onClick={() => setDraftAppearance((p) => ({ ...p, accessory: acc.key }))}
+                    className={`rounded-xl px-2 py-1.5 text-[11px] font-semibold transition ${
+                      draftAppearance.accessory === acc.key
+                        ? 'bg-emerald-500 text-white'
+                        : darkMode
+                          ? 'bg-zinc-900 text-zinc-400'
+                          : 'bg-zinc-100 text-zinc-600'
+                    }`}
+                  >
+                    {acc.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SAVE PERSONAL SETTINGS BUTTON */}
       <button
         type="button"
-        disabled={saving}
-        onClick={() => void saveCoachState(appearance, phrases)}
-        className="w-full h-10 rounded-xl bg-[#10B981] text-white text-xs font-semibold"
+        onClick={handleSavePersonalCoach}
+        disabled={savingPersonal}
+        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-600 disabled:opacity-50"
       >
-        {saving ? 'Đang lưu...' : 'Lưu Coach & Câu thoại'}
+        {savingPersonal ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+        {savingPersonal ? 'Đang lưu...' : 'Lưu cài đặt Coach cá nhân'}
       </button>
+
+      {statusMsg && <p className="text-center text-xs font-medium text-emerald-500">{statusMsg}</p>}
+      {errorMsg && <p className="text-center text-xs font-medium text-rose-500">{errorMsg}</p>}
     </div>
   );
 }

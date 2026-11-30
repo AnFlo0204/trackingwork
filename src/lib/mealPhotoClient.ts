@@ -24,8 +24,8 @@ export async function compressMealPhotoWebp(file: File): Promise<{
   const encode = (mime: string, q: number) =>
     new Promise<Blob | null>((resolve) => canvas.toBlob((b) => resolve(b), mime, q));
 
-  const maxBytes = 200 * 1024;
-  for (const q of [0.82, 0.7, 0.56, 0.42]) {
+  const maxBytes = 180 * 1024;
+  for (const q of [0.8, 0.68, 0.54, 0.4, 0.3]) {
     const b = await encode('image/webp', q);
     if (b && b.type === 'image/webp' && b.size <= maxBytes) {
       return {

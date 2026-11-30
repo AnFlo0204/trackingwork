@@ -4,20 +4,68 @@ import {
   computeBmi,
   computeSuggestedCalorieGoal,
   computeTdee,
-  SAFE_DAILY_CALORIE_FLOOR,
 } from '@/lib/healthCalc';
-import type { ActivityLevel, HealthGender } from '@/lib/healthTypes';
+import { getVnDateParts } from '@/lib/time';
+import {
+  DEFAULT_COACH_APPEARANCE,
+  normalizeCoachPhrases,
+  type ActivityLevel,
+  type CoachAppearance,
+  type CoachMood,
+  type CoachPhrases,
+  type CoachVoiceGender,
+  type HealthGender,
+} from '@/lib/healthTypes';
 import { verifySignedRequest } from '@/lib/requestIntegrity';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
-import { fetchAuthoritativeServerTime, getVnDateParts } from '@/lib/time';
 
-const VALID_ACTIVITIES = new Set<ActivityLevel>([
+const VALID_ACTIVITIES: ActivityLevel[] = [
   'sedentary',
   'light',
   'moderate',
   'active',
   'very_active',
-]);
+];
+
+function sanitizePhrasesForUser(raw: unknown, userId: string): CoachPhrases {
+  const normalized = normalizeCoachPhrases(raw);
+  const moods: CoachMood[] = ['over_calories', 'weight_up', 'lazy_log', 'on_track'];
+  for (const m of moods) {
+    normalized[m] = normalized[m].map((entry) => ({
+      id: entry.id,
+      text: entry.text,
+      audioPath:
+        entry.audioPath && entry.audioPath.startsWith(`${userId}/`)
+          ? entry.audioPath
+          : null,
+    }));
+  }
+  return normalized;
+}
+
+function sanitizeAppearance(raw: unknown): CoachAppearance {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_COACH_APPEARANCE };
+  const obj = raw as Record<string, unknown>;
+  const acc = obj.accessory;
+  return {
+    skinTone:
+      typeof obj.skinTone === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.skinTone)
+        ? obj.skinTone
+        : DEFAULT_COACH_APPEARANCE.skinTone,
+    outfitColor:
+      typeof obj.outfitColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.outfitColor)
+        ? obj.outfitColor
+        : DEFAULT_COACH_APPEARANCE.outfitColor,
+    hairColor:
+      typeof obj.hairColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(obj.hairColor)
+        ? obj.hairColor
+        : DEFAULT_COACH_APPEARANCE.hairColor,
+    accessory:
+      acc === 'none' || acc === 'headband' || acc === 'glasses' || acc === 'whistle'
+        ? acc
+        : DEFAULT_COACH_APPEARANCE.accessory,
+  };
+}
 
 export async function POST(req: Request) {
   const session = await getAuthenticatedSession();
@@ -30,80 +78,159 @@ export async function POST(req: Request) {
   if (!verified.ok) return verified.response;
 
   try {
-    const body = verified.rawText ? JSON.parse(verified.rawText) : {};
+    const body = JSON.parse(verified.rawText || '{}') as {
+      mode?: 'body' | 'coach' | 'quick_goal';
+      height_cm?: number;
+      current_weight_kg?: number;
+      target_weight_kg?: number;
+      age?: number;
+      gender?: HealthGender;
+      activity_level?: ActivityLevel;
+      daily_calorie_goal?: number | null;
+      rollover_enabled?: boolean;
+      coach_phrases?: unknown;
+      coach_appearance?: unknown;
+      coach_voice_gender?: CoachVoiceGender;
+    };
+
     const supabase = getSupabaseAdmin();
-    const serverTime = await fetchAuthoritativeServerTime();
-    const serverNowMs = Date.parse(serverTime.isoUtc) || Date.now();
-    const todayDate = getVnDateParts(serverNowMs).dateStr;
-    const nowIso = new Date(serverNowMs).toISOString();
+    const nowIso = new Date().toISOString();
+
+    // Quick inline update of daily calorie goal or target weight
+    if (body.mode === 'quick_goal') {
+      const patch: Record<string, unknown> = { updated_at: nowIso };
+      if (body.daily_calorie_goal !== undefined && body.daily_calorie_goal !== null) {
+        const goal = Math.round(Number(body.daily_calorie_goal));
+        if (!Number.isFinite(goal) || goal < 900 || goal > 6000) {
+          return NextResponse.json(
+            { error: 'Mục tiêu calo/ngày phải từ 900 đến 6000 kcal.' },
+            { status: 400 },
+          );
+        }
+        patch.daily_calorie_goal = goal;
+      }
+      if (body.target_weight_kg !== undefined && body.target_weight_kg !== null) {
+        const targetKg = Math.round(Number(body.target_weight_kg) * 10) / 10;
+        if (!Number.isFinite(targetKg) || targetKg < 25 || targetKg > 250) {
+          return NextResponse.json(
+            { error: 'Cân nặng mục tiêu phải từ 25 đến 250 kg.' },
+            { status: 400 },
+          );
+        }
+        patch.target_weight_kg = targetKg;
+      }
+      if (typeof body.rollover_enabled === 'boolean') {
+        patch.rollover_enabled = body.rollover_enabled;
+      }
+
+      const { data: updated, error } = await supabase
+        .from('health_profiles')
+        .update(patch)
+        .eq('user_id', me.id)
+        .select('*')
+        .single();
+
+      if (error) {
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      return NextResponse.json({ profile: updated });
+    }
+
+    // Coach-only customization update (private per user_id)
+    if (body.mode === 'coach') {
+      const patch: Record<string, unknown> = { updated_at: nowIso };
+      if (body.coach_phrases !== undefined) {
+        patch.coach_phrases = sanitizePhrasesForUser(body.coach_phrases, me.id);
+      }
+      if (body.coach_appearance !== undefined) {
+        patch.coach_appearance = sanitizeAppearance(body.coach_appearance);
+      }
+      if (body.coach_voice_gender === 'male' || body.coach_voice_gender === 'female') {
+        patch.coach_voice_gender = body.coach_voice_gender;
+      }
+
+      const { data: updated, error } = await supabase
+        .from('health_profiles')
+        .update(patch)
+        .eq('user_id', me.id)
+        .select('*')
+        .single();
+
+      if (error) {
+        return NextResponse.json({ error: error.message }, { status: 500 });
+      }
+      return NextResponse.json({ profile: updated });
+    }
+
+    const heightCm = Number(body.height_cm);
+    const currentWeightKg = Number(body.current_weight_kg);
+    const targetWeightKg = Number(body.target_weight_kg);
+    const age = Math.round(Number(body.age));
+    const gender: HealthGender = body.gender === 'female' ? 'female' : 'male';
+    const activityLevel: ActivityLevel = VALID_ACTIVITIES.includes(
+      body.activity_level as ActivityLevel,
+    )
+      ? (body.activity_level as ActivityLevel)
+      : 'light';
+
+    if (!Number.isFinite(heightCm) || heightCm < 100 || heightCm > 250) {
+      return NextResponse.json({ error: 'Chiều cao không hợp lệ (100 - 250 cm).' }, { status: 400 });
+    }
+    if (!Number.isFinite(currentWeightKg) || currentWeightKg < 25 || currentWeightKg > 250) {
+      return NextResponse.json({ error: 'Cân nặng hiện tại không hợp lệ (25 - 250 kg).' }, { status: 400 });
+    }
+    if (!Number.isFinite(targetWeightKg) || targetWeightKg < 25 || targetWeightKg > 250) {
+      return NextResponse.json({ error: 'Cân nặng mục tiêu không hợp lệ (25 - 250 kg).' }, { status: 400 });
+    }
+    if (!Number.isFinite(age) || age < 12 || age > 110) {
+      return NextResponse.json({ error: 'Tuổi không hợp lệ (12 - 110).' }, { status: 400 });
+    }
+
+    const tdee = computeTdee(currentWeightKg, heightCm, age, gender, activityLevel);
+    const dailyGoal = computeSuggestedCalorieGoal(tdee, currentWeightKg, targetWeightKg);
+
+    const manualGoal = Number(body.daily_calorie_goal);
+    const finalDailyGoal =
+      Number.isFinite(manualGoal) && manualGoal >= 1000 && manualGoal <= 5000
+        ? Math.round(manualGoal)
+        : dailyGoal;
+
+    const rolloverEnabled = body.rollover_enabled !== false;
 
     const { data: existing } = await supabase
       .from('health_profiles')
-      .select('health_privacy_accepted_at')
+      .select('health_privacy_accepted_at, coach_phrases, coach_appearance, coach_voice_gender')
       .eq('user_id', me.id)
       .maybeSingle();
-
-    // Coach-only appearance/phrase customization update (strictly scoped to user_id = me.id)
-    if (body?.mode === 'coach') {
-      const payload: Record<string, unknown> = {
-        user_id: me.id,
-        health_privacy_accepted_at: existing?.health_privacy_accepted_at || nowIso,
-        updated_at: nowIso,
-      };
-      if (body.coach_phrases && typeof body.coach_phrases === 'object') {
-        payload.coach_phrases = body.coach_phrases;
-      }
-      if (body.coach_appearance && typeof body.coach_appearance === 'object') {
-        payload.coach_appearance = body.coach_appearance;
-      }
-      const { data: savedCoach, error: coachErr } = await supabase
-        .from('health_profiles')
-        .upsert(payload, { onConflict: 'user_id' })
-        .select('*')
-        .single();
-      if (coachErr) {
-        return NextResponse.json({ error: 'Không thể lưu tùy chỉnh Coach 3D.' }, { status: 500 });
-      }
-      return NextResponse.json({ profile: savedCoach });
-    }
-
-    const heightCm = Math.max(80, Math.min(250, Number(body?.height_cm || 0)));
-    const currentWeight = Math.max(20, Math.min(350, Number(body?.current_weight_kg || 0)));
-    const targetWeight = Math.max(20, Math.min(350, Number(body?.target_weight_kg || currentWeight)));
-    const age = Math.max(10, Math.min(110, Math.floor(Number(body?.age || 25))));
-    const gender: HealthGender = body?.gender === 'female' ? 'female' : 'male';
-    const activityLevel: ActivityLevel = VALID_ACTIVITIES.has(body?.activity_level)
-      ? body.activity_level
-      : 'moderate';
-    const rolloverEnabled = body?.rollover_enabled !== false;
-
-    const tdee = computeTdee(currentWeight, heightCm, age, gender, activityLevel);
-    const suggested = computeSuggestedCalorieGoal(tdee, currentWeight, targetWeight);
-    const explicitGoal = Number(body?.daily_calorie_goal);
-    const dailyGoal =
-      Number.isFinite(explicitGoal) && explicitGoal >= SAFE_DAILY_CALORIE_FLOOR
-        ? Math.min(8000, Math.round(explicitGoal))
-        : suggested;
 
     const upsertRow: Record<string, unknown> = {
       user_id: me.id,
       height_cm: Math.round(heightCm * 10) / 10,
-      current_weight_kg: Math.round(currentWeight * 100) / 100,
-      target_weight_kg: Math.round(targetWeight * 100) / 100,
+      current_weight_kg: Math.round(currentWeightKg * 10) / 10,
+      target_weight_kg: Math.round(targetWeightKg * 10) / 10,
       age,
       gender,
       activity_level: activityLevel,
-      daily_calorie_goal: dailyGoal,
+      daily_calorie_goal: finalDailyGoal,
       rollover_enabled: rolloverEnabled,
       health_privacy_accepted_at: existing?.health_privacy_accepted_at || nowIso,
       updated_at: nowIso,
     };
 
-    if (body.coach_phrases && typeof body.coach_phrases === 'object') {
-      upsertRow.coach_phrases = body.coach_phrases;
+    if (body.coach_phrases !== undefined) {
+      upsertRow.coach_phrases = sanitizePhrasesForUser(body.coach_phrases, me.id);
+    } else if (!existing?.coach_phrases) {
+      upsertRow.coach_phrases = sanitizePhrasesForUser(null, me.id);
     }
-    if (body.coach_appearance && typeof body.coach_appearance === 'object') {
-      upsertRow.coach_appearance = body.coach_appearance;
+
+    if (body.coach_appearance !== undefined) {
+      upsertRow.coach_appearance = sanitizeAppearance(body.coach_appearance);
+    } else if (!existing?.coach_appearance) {
+      upsertRow.coach_appearance = DEFAULT_COACH_APPEARANCE;
+    }
+
+    if (body.coach_voice_gender === 'male' || body.coach_voice_gender === 'female') {
+      upsertRow.coach_voice_gender = body.coach_voice_gender;
     }
 
     const { data: savedProfile, error } = await supabase
@@ -113,31 +240,27 @@ export async function POST(req: Request) {
       .single();
 
     if (error) {
-      return NextResponse.json({ error: 'Không thể lưu hồ sơ sức khỏe.' }, { status: 500 });
+      return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    const { bmi } = computeBmi(currentWeight, heightCm);
-    const { data: latestWeight } = await supabase
+    const { count: weightCount } = await supabase
       .from('weight_logs')
-      .select('id, weight_kg, recorded_at')
-      .eq('user_id', me.id)
-      .eq('recorded_at', todayDate)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', me.id);
 
-    if (!latestWeight || Math.abs(Number(latestWeight.weight_kg) - currentWeight) >= 0.05) {
+    if (!weightCount) {
+      const todayKey = getVnDateParts(Date.now()).dateStr;
       await supabase.from('weight_logs').insert({
         user_id: me.id,
-        weight_kg: Math.round(currentWeight * 100) / 100,
-        bmi,
-        recorded_at: todayDate,
+        weight_kg: Math.round(currentWeightKg * 10) / 10,
+        bmi: computeBmi(currentWeightKg, heightCm).bmi,
+        recorded_at: todayKey,
       });
     }
 
     return NextResponse.json({ profile: savedProfile });
   } catch (err) {
     console.error('Save health profile error:', err);
-    return NextResponse.json({ error: 'Lỗi lưu thông số cá nhân.' }, { status: 500 });
+    return NextResponse.json({ error: 'Không thể lưu hồ sơ sức khỏe.' }, { status: 500 });
   }
 }

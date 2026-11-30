@@ -133,6 +133,109 @@ export async function POST(req: Request) {
   }
 }
 
+export async function PATCH(req: Request) {
+  const session = await getAuthenticatedSession();
+  if (!session) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  const me = session.profile;
+
+  const verified = await verifySignedRequest(req, session);
+  if (!verified.ok) return verified.response;
+
+  try {
+    const body = verified.rawText ? JSON.parse(verified.rawText) : {};
+    const kind = String(body?.kind || 'calorie');
+    const id = String(body?.id || '').trim();
+    if (!id) {
+      return NextResponse.json({ error: 'Thiếu ID bản ghi cần sửa.' }, { status: 400 });
+    }
+
+    const supabase = getSupabaseAdmin();
+
+    if (kind === 'weight') {
+      const weightKg = Math.round(Number(body?.weight_kg || 0) * 100) / 100;
+      if (!Number.isFinite(weightKg) || weightKg < 20 || weightKg > 350) {
+        return NextResponse.json({ error: 'Cân nặng không hợp lệ (20–350 kg).' }, { status: 400 });
+      }
+
+      const { data: prof } = await supabase
+        .from('health_profiles')
+        .select('height_cm')
+        .eq('user_id', me.id)
+        .maybeSingle();
+
+      const heightCm = Number(prof?.height_cm || 165);
+      const { bmi } = computeBmi(weightKg, heightCm);
+
+      const { data: updatedWeight, error } = await supabase
+        .from('weight_logs')
+        .update({ weight_kg: weightKg, bmi })
+        .eq('id', id)
+        .eq('user_id', me.id)
+        .select('*')
+        .single();
+
+      if (error) {
+        return NextResponse.json({ error: 'Không thể cập nhật cân nặng.' }, { status: 500 });
+      }
+
+      // Sync current_weight_kg if this is the latest weight log
+      const { data: latest } = await supabase
+        .from('weight_logs')
+        .select('id, weight_kg')
+        .eq('user_id', me.id)
+        .order('recorded_at', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (latest && latest.id === id) {
+        await supabase
+          .from('health_profiles')
+          .update({ current_weight_kg: weightKg, updated_at: new Date().toISOString() })
+          .eq('user_id', me.id);
+      }
+
+      return NextResponse.json({ item: updatedWeight });
+    }
+
+    // Inline edit calorie_logs (intake or burn)
+    const title = String(body?.title || '').trim();
+    const calories = Math.max(0, Math.min(10000, Math.round(Number(body?.calories || 0))));
+    const proteinG = Math.max(0, Math.min(1000, Math.round(Number(body?.protein_g || 0))));
+    const carbsG = Math.max(0, Math.min(1000, Math.round(Number(body?.carbs_g || 0))));
+    const fatG = Math.max(0, Math.min(1000, Math.round(Number(body?.fat_g || 0))));
+
+    if (!title) {
+      return NextResponse.json({ error: 'Tên món/hoạt động không được để trống.' }, { status: 400 });
+    }
+
+    const { data, error } = await supabase
+      .from('calorie_logs')
+      .update({
+        title,
+        calories,
+        protein_g: proteinG,
+        carbs_g: carbsG,
+        fat_g: fatG,
+      })
+      .eq('id', id)
+      .eq('user_id', me.id)
+      .select('*')
+      .single();
+
+    if (error) {
+      return NextResponse.json({ error: 'Không thể cập nhật bản ghi calo.' }, { status: 500 });
+    }
+
+    return NextResponse.json({ item: data });
+  } catch (err) {
+    console.error('Update health log error:', err);
+    return NextResponse.json({ error: 'Lỗi cập nhật dữ liệu.' }, { status: 500 });
+  }
+}
+
 export async function DELETE(req: Request) {
   const session = await getAuthenticatedSession();
   if (!session) {

@@ -16,9 +16,10 @@ export async function DELETE(req: Request) {
   try {
     const supabase = getSupabaseAdmin();
 
-    const [{ data: mealLogs }, { data: prof }] = await Promise.all([
+    const [{ data: mealLogs }, { data: prof }, { data: audioList }] = await Promise.all([
       supabase.from('calorie_logs').select('image_storage_path').eq('user_id', me.id),
       supabase.from('health_profiles').select('custom_coach_glb_path').eq('user_id', me.id).maybeSingle(),
+      supabase.storage.from('health-audio').list(me.id, { limit: 100 }),
     ]);
 
     const paths = (mealLogs || [])
@@ -30,6 +31,12 @@ export async function DELETE(req: Request) {
     }
     if (prof?.custom_coach_glb_path) {
       await supabase.storage.from('coach-models').remove([prof.custom_coach_glb_path]).catch(() => undefined);
+    }
+    const audioPaths = (audioList || [])
+      .map((f) => `${me.id}/${f.name}`)
+      .filter(Boolean);
+    if (audioPaths.length > 0) {
+      await supabase.storage.from('health-audio').remove(audioPaths).catch(() => undefined);
     }
 
     await Promise.all([
