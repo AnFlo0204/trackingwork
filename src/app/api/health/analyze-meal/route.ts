@@ -1,22 +1,29 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/auth';
+import { callGeminiJson } from '@/lib/geminiClient';
 import type { MealAnalysisResult } from '@/lib/healthTypes';
 import { verifySignedRequest } from '@/lib/requestIntegrity';
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
 
-const MAX_MEAL_PHOTO_BYTES = 220 * 1024;
+const MAX_MEAL_PHOTO_BYTES = 1500 * 1024; // 1.5MB to preserve razor-sharp OCR text
 const ALLOWED_MIMES = new Set(['image/webp', 'image/jpeg', 'image/png']);
-const GEMINI_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 
 const MEAL_PROMPT = [
-  'Bạn là chuyên gia dinh dưỡng & OCR đọc số calo từ hình ảnh.',
-  'ƯU TIÊN SỐ 1 (ĐỌC CHÍNH XÁC SỐ CALO GHI TRONG ẢNH): Nếu trong ảnh có ghi rõ số calo (nhãn bảng thành phần dinh dưỡng "Năng lượng / Energy / Calories / kcal", bao bì thực phẩm/chai nước, ảnh chụp màn hình ứng dụng tính calo, đồng hồ thông minh Apple Watch/Garmin/Strava, hoặc màn hình máy chạy bộ), HÃY ĐỌC ĐÚNG CON SỐ CALO HIỂN THỊ TRONG ẢNH (nếu ghi theo 100ml/100g thì nhân theo tổng thể tích/khối lượng ghi trên bao bì).',
-  'Nếu ảnh là món ăn thực tế không có nhãn chữ (phở, cơm tấm, bún chả, bánh mì, cơm nhà, trà sữa...), hãy ước tính chính xác calo và macro.',
-  'Xác định loại bản ghi "detected_type": nếu là ảnh màn hình tập thể dục / đồng hồ thể thao / máy chạy bộ / ứng dụng chạy bộ ghi calo đã đốt thì trả về "burn", còn lại (món ăn, đồ uống, nhãn dinh dưỡng) trả về "intake".',
-  'Trả về JSON đúng schema gồm: dish_name (tiếng Việt ngắn gọn), estimated_grams (số nguyên gram hoặc ml), calories (tổng kcal nguyên), protein_g (gram đạm), carbs_g (gram tinh bột), fat_g (gram chất béo), detected_type ("intake" | "burn"), ocr_note (1 câu ngắn tiếng Việt ghi rõ đã đọc con số nào từ ảnh hoặc ước tính món ăn).',
-].join(' ');
+  'Bạn là chuyên gia OCR đọc bảng dinh dưỡng, màn hình thiết bị thể thao và chuyên gia dinh dưỡng Việt Nam.',
+  'QUY TẮC BẮT BUỘC ĐỂ ĐỌC CHÍNH XÁC 100% SỐ KCAL:',
+  '1. ĐỌC CHỮ TRONG ẢNH TRƯỚC KHI TÍNH: Tìm mọi chữ số đi kèm đơn vị "kcal", "Kcal", "Cal", "Calories", "Năng lượng", "Energy", "Calo".',
+  '2. PHÂN BIỆT KCAL VÀ KJ: Nếu nhãn ghi cả kJ và kcal (ví dụ "750 kJ / 180 kcal"), BẮT BUỘC lấy số kcal (180), TUYỆT ĐỐI KHÔNG lấy số kJ (750). Nếu chỉ ghi kJ thì chia cho 4.184 để ra kcal.',
+  '3. QUY ĐỔI ĐÚNG THỂ TÍCH / KHẨU PHẦN:',
+  '   - Nếu nhãn ghi theo 100ml hoặc 100g (ví dụ "45 kcal / 100ml") VÀ trên chai/gói có ghi dung tích tổng (ví dụ "455ml" hoặc "330ml"): BẮT BUỘC nhân lên tổng dung tích (45 × 4.55 = 205 kcal).',
+  '   - Nếu nhãn ghi theo "1 khẩu phần / 1 serving / 1 gói" và tổng có nhiều khẩu phần thì kiểm tra kỹ ảnh chụp 1 phần hay cả hộp để tính chính xác.',
+  '   - Nếu ảnh là đồ uống/thực phẩm không đường ("Zero Sugar / 0 kcal") thì calories = 0.',
+  '4. ẢNH CHỤP MÀN HÌNH TẬP THỂ DỤC / ĐỒNG HỒ / MÁY CHẠY BỘ (Apple Watch, Garmin, Strava, Mi Fitness, Samsung Health, màn hình máy chạy bộ):',
+  '   - Đặt detected_type = "burn".',
+  '   - Đọc ĐÚNG con số "Active Calories / Calo vận động / Burned / Calo tiêu hao / kcal" (KHÔNG nhầm sang số bước chân, quãng đường km, hay nhịp tim BPM).',
+  '5. Nếu ảnh là món ăn thực tế không có chữ số (phở, cơm tấm, bún bò, bánh mì...), ước tính chuẩn theo khẩu phần Việt Nam.',
+  'Trả về JSON duy nhất đúng schema: {"raw_ocr_text": string (chép lại đúng dòng chữ/số calo đọc được trong ảnh, để trống nếu không có chữ), "dish_name": string (tiếng Việt ngắn gọn), "estimated_grams": integer, "calories": integer (số kcal cuối cùng chính xác nhất), "protein_g": integer, "carbs_g": integer, "fat_g": integer, "detected_type": "intake" | "burn", "ocr_note": string (1 câu ngắn tiếng Việt giải thích cách đọc/tính con số kcal)}.',
+].join('\n');
 
 function stripDataUrlPrefix(rawBase64: string): string {
   return rawBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/i, '').trim();
@@ -32,14 +39,6 @@ export async function POST(req: Request) {
   const verified = await verifySignedRequest(req, session);
   if (!verified.ok) return verified.response;
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    return NextResponse.json(
-      { error: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ.' },
-      { status: 503 },
-    );
-  }
-
   try {
     const formData = verified.formData;
     if (!formData) {
@@ -48,11 +47,11 @@ export async function POST(req: Request) {
 
     const photo = formData.get('photo');
     if (!(photo instanceof Blob)) {
-      return NextResponse.json({ error: 'Vui lòng chọn hoặc chụp ảnh món ăn.' }, { status: 400 });
+      return NextResponse.json({ error: 'Vui lòng chọn hoặc chụp ảnh.' }, { status: 400 });
     }
     if (photo.size === 0 || photo.size > MAX_MEAL_PHOTO_BYTES) {
       return NextResponse.json(
-        { error: 'Ảnh món ăn vượt quá giới hạn 200KB sau nén.' },
+        { error: 'Ảnh vượt quá giới hạn 1.5MB sau nén.' },
         { status: 400 },
       );
     }
@@ -65,89 +64,45 @@ export async function POST(req: Request) {
     const buffer = Buffer.from(await photo.arrayBuffer());
     const cleanBase64 = stripDataUrlPrefix(buffer.toString('base64'));
 
-    const geminiRes = await fetch(GEMINI_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                inline_data: {
-                  mime_type: mimeType,
-                  data: cleanBase64,
-                },
-              },
-              {
-                text: MEAL_PROMPT,
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: 'OBJECT',
-            properties: {
-              dish_name: { type: 'STRING' },
-              estimated_grams: { type: 'NUMBER' },
-              calories: { type: 'NUMBER' },
-              protein_g: { type: 'NUMBER' },
-              carbs_g: { type: 'NUMBER' },
-              fat_g: { type: 'NUMBER' },
-            },
-            required: ['dish_name', 'estimated_grams', 'calories', 'protein_g', 'carbs_g', 'fat_g'],
+    const aiRes = await callGeminiJson({
+      temperature: 0.0,
+      parts: [
+        { text: MEAL_PROMPT },
+        {
+          inline_data: {
+            mime_type: mimeType,
+            data: cleanBase64,
           },
         },
-      }),
+      ],
     });
 
-    const geminiJson = (await geminiRes.json().catch(() => null)) as {
-      error?: { message?: string; status?: string };
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    } | null;
-
-    if (!geminiRes.ok) {
-      const apiMsg = geminiJson?.error?.message || `HTTP ${geminiRes.status}`;
-      return NextResponse.json(
-        { error: `Lỗi AI (${geminiRes.status}): ${apiMsg}` },
-        { status: geminiRes.status >= 400 && geminiRes.status < 600 ? geminiRes.status : 502 },
-      );
+    if (!aiRes.ok) {
+      return NextResponse.json({ error: aiRes.message }, { status: aiRes.status });
     }
 
-    const rawText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-    let parsed: Partial<
-      MealAnalysisResult & { detected_type?: 'intake' | 'burn'; ocr_note?: string }
-    > = {};
-    try {
-      parsed = JSON.parse(rawText) as Partial<
-        MealAnalysisResult & { detected_type?: 'intake' | 'burn'; ocr_note?: string }
-      >;
-    } catch {
-      const match = rawText.match(/\{[\s\S]*\}/);
-      if (match) {
-        parsed = JSON.parse(match[0]) as Partial<
-          MealAnalysisResult & { detected_type?: 'intake' | 'burn'; ocr_note?: string }
-        >;
+    const parsed = aiRes.data as Partial<
+      MealAnalysisResult & {
+        detected_type?: 'intake' | 'burn';
+        ocr_note?: string;
+        raw_ocr_text?: string;
       }
-    }
+    >;
 
     const detectedType: 'intake' | 'burn' =
       parsed.detected_type === 'burn' ? 'burn' : 'intake';
-    const ocrNote = typeof parsed.ocr_note === 'string' ? parsed.ocr_note.trim() : '';
+    const rawOcr = typeof parsed.raw_ocr_text === 'string' ? parsed.raw_ocr_text.trim() : '';
+    const noteBody = typeof parsed.ocr_note === 'string' ? parsed.ocr_note.trim() : '';
+    const ocrNote = rawOcr && !noteBody.includes(rawOcr)
+      ? `Đọc từ ảnh: "${rawOcr}"${noteBody ? ` — ${noteBody}` : ''}`
+      : noteBody;
 
     const analysis: MealAnalysisResult = {
       dish_name: String(
         parsed.dish_name || (detectedType === 'burn' ? 'Buổi tập từ ảnh' : 'Món ăn'),
       ).trim(),
       estimated_grams: Math.max(10, Math.round(Number(parsed.estimated_grams || 250))),
-      calories: Math.max(0, Math.round(Number(parsed.calories || 0))),
+      calories: Math.max(0, Math.min(10000, Math.round(Number(parsed.calories || 0)))),
       protein_g:
         detectedType === 'burn' ? 0 : Math.max(0, Math.round(Number(parsed.protein_g || 0))),
       carbs_g:
@@ -187,7 +142,9 @@ export async function POST(req: Request) {
     });
   } catch (err) {
     console.error('Analyze meal error:', err);
-    const detail = err instanceof Error ? err.message : 'Lỗi không xác định';
-    return NextResponse.json({ error: `Lỗi AI: ${detail}` }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Máy chủ AI đang bận, vui lòng thử lại sau vài giây.' },
+      { status: 500 },
+    );
   }
 }
