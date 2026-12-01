@@ -10,8 +10,9 @@ import React, {
   useState,
 } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { ContactShadows, Environment, Lightformer, useGLTF } from '@react-three/drei';
+import { ContactShadows, Environment, Lightformer, useAnimations, useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { Loader2, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { coachVoiceEngine } from '@/lib/coachVoicePlayer';
 import {
@@ -93,8 +94,19 @@ function CustomGlbModel({
   const blinkRef = useRef({ nextBlink: 2.2, progress: 0 });
 
   const rig = useMemo(() => {
-    const cloned = gltf.scene.clone(true);
+    // Use SkeletonUtils.clone so rigged SkinnedMesh .glb models keep valid bone bindings!
+    const cloned = SkeletonUtils.clone(gltf.scene);
     cloned.updateMatrixWorld(true);
+
+    // Disable frustum culling on SkinnedMeshes (prevents animated models from disappearing)
+    cloned.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.frustumCulled = false;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
 
     // Compute Box3, auto-scale to uniform 1.8 unit height, and center inside camera view
     const box = new THREE.Box3().setFromObject(cloned);
@@ -103,14 +115,22 @@ function CustomGlbModel({
     box.getSize(size);
     box.getCenter(center);
 
-    const refHeight = size.y > 0.001 ? size.y : Math.max(size.x, size.z, 0.01);
-    const normScale = 1.8 / refHeight;
+    const maxDim = Math.max(size.y, size.x, size.z);
+    const normScale =
+      Number.isFinite(maxDim) && maxDim > 0.0001
+        ? THREE.MathUtils.clamp(1.8 / (size.y > 0.001 ? size.y : maxDim), 0.001, 500)
+        : 1.0;
+
+    const wrapper = new THREE.Group();
     cloned.scale.setScalar(normScale);
-    cloned.position.set(
-      -center.x * normScale,
-      -center.y * normScale,
-      -center.z * normScale,
-    );
+    if (Number.isFinite(center.x) && Number.isFinite(center.y) && Number.isFinite(center.z)) {
+      cloned.position.set(
+        -center.x * normScale,
+        -center.y * normScale,
+        -center.z * normScale,
+      );
+    }
+    wrapper.add(cloned);
 
     const morphBindings: MorphBinding[] = [];
     let jawBone: THREE.Object3D | null = null;
@@ -122,8 +142,6 @@ function CustomGlbModel({
     cloned.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
         if (mesh.morphTargetDictionary && mesh.morphTargetInfluences) {
           for (const [name, idx] of Object.entries(mesh.morphTargetDictionary)) {
             const lower = name.toLowerCase();
@@ -179,7 +197,8 @@ function CustomGlbModel({
     const hasMouthMorphs = morphBindings.some((b) => b.kind === 'mouth');
 
     return {
-      scene: cloned,
+      scene: wrapper,
+      clonedRoot: cloned,
       morphBindings,
       hasMouthMorphs,
       jawBone: jawBone as THREE.Object3D | null,
@@ -189,6 +208,19 @@ function CustomGlbModel({
       headBaseRotY,
     };
   }, [gltf.scene]);
+
+  // Automatically play built-in .glb animations (e.g. idle/running clips) when present
+  const { actions, names } = useAnimations(gltf.animations, rig.clonedRoot);
+  useEffect(() => {
+    if (!names || names.length === 0) return;
+    const first = actions[names[0]];
+    if (first) {
+      first.reset().fadeIn(0.25).play();
+    }
+    return () => {
+      first?.fadeOut(0.2);
+    };
+  }, [actions, names]);
 
   useFrame((state, delta) => {
     const t = state.clock.elapsedTime;

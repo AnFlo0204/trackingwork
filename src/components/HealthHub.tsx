@@ -1581,13 +1581,10 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                   setManualWeight(currentWeightKg ? String(currentWeightKg) : '');
                   setManualModal('weight');
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition active:scale-95 ${
-                  darkMode
-                    ? 'bg-white/[0.08] text-white hover:bg-white/[0.14]'
-                    : 'bg-[#F5F5F7] text-zinc-900 hover:bg-zinc-200/80'
-                }`}
+                className="btn-luminous inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold"
               >
-                <Scale className="h-3.5 w-3.5 text-emerald-500" />+ Cân
+                <Scale className="h-3.5 w-3.5" />
+                Ghi cân nặng
               </button>
             </div>
 
