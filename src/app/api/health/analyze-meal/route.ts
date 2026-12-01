@@ -11,10 +11,11 @@ const GEMINI_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 
 const MEAL_PROMPT = [
-  'Bạn là chuyên gia dinh dưỡng & OCR bao bì thực phẩm.',
-  'Hãy phân tích hình ảnh bữa ăn hoặc chai/gói đồ uống này (tối ưu cho món ăn Việt Nam như phở, cơm tấm, bún chả, bánh mì, gỏi cuốn, bún bò, cơm nhà, trà sữa, nước đóng chai và món quốc tế).',
-  'NẾU LÀ ĐỒ ĐÓNG CHAI / BAO BÌ: Hãy đọc kỹ nhãn thể tích (ml/g) và thông tin trên bao bì như "Ít đường", "Không đường / Zero Sugar", "Calo/100ml" để tính tổng calo chính xác cho cả phần/chai.',
-  'Trả về JSON đúng schema gồm: dish_name (tiếng Việt ngắn gọn), estimated_grams (số nguyên gram hoặc ml), calories (tổng kcal nguyên), protein_g (gram đạm), carbs_g (gram tinh bột), fat_g (gram chất béo).',
+  'Bạn là chuyên gia dinh dưỡng & OCR đọc số calo từ hình ảnh.',
+  'ƯU TIÊN SỐ 1 (ĐỌC CHÍNH XÁC SỐ CALO GHI TRONG ẢNH): Nếu trong ảnh có ghi rõ số calo (nhãn bảng thành phần dinh dưỡng "Năng lượng / Energy / Calories / kcal", bao bì thực phẩm/chai nước, ảnh chụp màn hình ứng dụng tính calo, đồng hồ thông minh Apple Watch/Garmin/Strava, hoặc màn hình máy chạy bộ), HÃY ĐỌC ĐÚNG CON SỐ CALO HIỂN THỊ TRONG ẢNH (nếu ghi theo 100ml/100g thì nhân theo tổng thể tích/khối lượng ghi trên bao bì).',
+  'Nếu ảnh là món ăn thực tế không có nhãn chữ (phở, cơm tấm, bún chả, bánh mì, cơm nhà, trà sữa...), hãy ước tính chính xác calo và macro.',
+  'Xác định loại bản ghi "detected_type": nếu là ảnh màn hình tập thể dục / đồng hồ thể thao / máy chạy bộ / ứng dụng chạy bộ ghi calo đã đốt thì trả về "burn", còn lại (món ăn, đồ uống, nhãn dinh dưỡng) trả về "intake".',
+  'Trả về JSON đúng schema gồm: dish_name (tiếng Việt ngắn gọn), estimated_grams (số nguyên gram hoặc ml), calories (tổng kcal nguyên), protein_g (gram đạm), carbs_g (gram tinh bột), fat_g (gram chất béo), detected_type ("intake" | "burn"), ocr_note (1 câu ngắn tiếng Việt ghi rõ đã đọc con số nào từ ảnh hoặc ước tính món ăn).',
 ].join(' ');
 
 function stripDataUrlPrefix(rawBase64: string): string {
@@ -121,23 +122,38 @@ export async function POST(req: Request) {
     }
 
     const rawText = geminiJson?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-    let parsed: Partial<MealAnalysisResult> = {};
+    let parsed: Partial<
+      MealAnalysisResult & { detected_type?: 'intake' | 'burn'; ocr_note?: string }
+    > = {};
     try {
-      parsed = JSON.parse(rawText) as Partial<MealAnalysisResult>;
+      parsed = JSON.parse(rawText) as Partial<
+        MealAnalysisResult & { detected_type?: 'intake' | 'burn'; ocr_note?: string }
+      >;
     } catch {
       const match = rawText.match(/\{[\s\S]*\}/);
       if (match) {
-        parsed = JSON.parse(match[0]) as Partial<MealAnalysisResult>;
+        parsed = JSON.parse(match[0]) as Partial<
+          MealAnalysisResult & { detected_type?: 'intake' | 'burn'; ocr_note?: string }
+        >;
       }
     }
 
+    const detectedType: 'intake' | 'burn' =
+      parsed.detected_type === 'burn' ? 'burn' : 'intake';
+    const ocrNote = typeof parsed.ocr_note === 'string' ? parsed.ocr_note.trim() : '';
+
     const analysis: MealAnalysisResult = {
-      dish_name: String(parsed.dish_name || 'Món ăn').trim(),
+      dish_name: String(
+        parsed.dish_name || (detectedType === 'burn' ? 'Buổi tập từ ảnh' : 'Món ăn'),
+      ).trim(),
       estimated_grams: Math.max(10, Math.round(Number(parsed.estimated_grams || 250))),
       calories: Math.max(0, Math.round(Number(parsed.calories || 0))),
-      protein_g: Math.max(0, Math.round(Number(parsed.protein_g || 0))),
-      carbs_g: Math.max(0, Math.round(Number(parsed.carbs_g || 0))),
-      fat_g: Math.max(0, Math.round(Number(parsed.fat_g || 0))),
+      protein_g:
+        detectedType === 'burn' ? 0 : Math.max(0, Math.round(Number(parsed.protein_g || 0))),
+      carbs_g:
+        detectedType === 'burn' ? 0 : Math.max(0, Math.round(Number(parsed.carbs_g || 0))),
+      fat_g:
+        detectedType === 'burn' ? 0 : Math.max(0, Math.round(Number(parsed.fat_g || 0))),
     };
 
     const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/jpeg' ? 'jpg' : 'webp';
@@ -164,6 +180,8 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       analysis,
+      detectedType,
+      ocrNote,
       storagePath: uploadedPath,
       signedUrl,
     });

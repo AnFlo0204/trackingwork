@@ -19,6 +19,7 @@ import {
   ChevronRight,
   Droplets,
   Flame,
+  ImagePlus,
   Loader2,
   LogOut,
   Moon,
@@ -226,12 +227,15 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
   const [manualF, setManualF] = useState('');
   const [manualWeight, setManualWeight] = useState('');
 
-  // AI Scanner fields
+  // AI Scanner fields (Camera + Device Gallery Upload OCR)
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const [scanPreviewUrl, setScanPreviewUrl] = useState<string | null>(null);
   const [scanStoragePath, setScanStoragePath] = useState<string | null>(null);
   const [scanBusy, setScanBusy] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [scanDetectedType, setScanDetectedType] = useState<'intake' | 'burn'>('intake');
+  const [scanOcrNote, setScanOcrNote] = useState<string | null>(null);
   const [scanResult, setScanResult] = useState<{
     dish_name: string;
     estimated_grams: number;
@@ -797,6 +801,8 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
     setScanError(null);
     setScanResult(null);
     setScanStoragePath(null);
+    setScanDetectedType('intake');
+    setScanOcrNote(null);
 
     try {
       const compressed = await compressMealPhotoWebp(file);
@@ -820,13 +826,17 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
           carbs_g: number;
           fat_g: number;
         };
+        detectedType?: 'intake' | 'burn';
+        ocrNote?: string;
         storagePath?: string | null;
         error?: string;
       };
       if (!res.ok || !json.analysis) {
-        throw new Error(json.error || 'AI không thể phân tích ảnh món ăn.');
+        throw new Error(json.error || 'AI không thể phân tích ảnh.');
       }
       setScanResult(json.analysis);
+      setScanDetectedType(json.detectedType === 'burn' ? 'burn' : 'intake');
+      setScanOcrNote(json.ocrNote || null);
       setScanStoragePath(json.storagePath || null);
     } catch (err) {
       setScanError(err instanceof Error ? err.message : 'Lỗi phân tích ảnh.');
@@ -844,23 +854,31 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kind: 'calorie',
-          type: 'intake',
-          title: scanResult.dish_name.trim() || 'Bữa ăn',
+          type: scanDetectedType,
+          title: scanResult.dish_name.trim() || (scanDetectedType === 'burn' ? 'Buổi tập' : 'Bữa ăn'),
           calories: Math.max(0, Math.round(Number(scanResult.calories) || 0)),
-          protein_g: Math.max(0, Math.round(Number(scanResult.protein_g) || 0)),
-          carbs_g: Math.max(0, Math.round(Number(scanResult.carbs_g) || 0)),
-          fat_g: Math.max(0, Math.round(Number(scanResult.fat_g) || 0)),
+          protein_g:
+            scanDetectedType === 'burn' ? 0 : Math.max(0, Math.round(Number(scanResult.protein_g) || 0)),
+          carbs_g:
+            scanDetectedType === 'burn' ? 0 : Math.max(0, Math.round(Number(scanResult.carbs_g) || 0)),
+          fat_g:
+            scanDetectedType === 'burn' ? 0 : Math.max(0, Math.round(Number(scanResult.fat_g) || 0)),
           image_storage_path: scanStoragePath,
           logged_date: effectiveDate,
         }),
       });
       const json = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(json.error || 'Không thể lưu món ăn.');
+      if (!res.ok) throw new Error(json.error || 'Không thể lưu bản ghi.');
       setScanOpen(false);
       setScanResult(null);
       setScanStoragePath(null);
+      setScanOcrNote(null);
       await mutate();
-      showToast('ok', `Đã thêm ${scanResult.dish_name}`);
+      if (scanDetectedType === 'burn') {
+        showWorkoutPraise(Math.round(Number(scanResult.calories) || 0), scanResult.dish_name);
+      } else {
+        showToast('ok', `Đã thêm ${scanResult.dish_name}`);
+      }
     } catch (err) {
       showToast('err', err instanceof Error ? err.message : 'Lỗi lưu bữa ăn.');
     } finally {
@@ -1161,6 +1179,13 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
         type="file"
         accept="image/*"
         capture="environment"
+        className="hidden"
+        onChange={(e) => void handleSelectMealPhoto(e)}
+      />
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
         className="hidden"
         onChange={(e) => void handleSelectMealPhoto(e)}
       />
@@ -2038,15 +2063,23 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
       </main>
 
       {/* FLOATING VISIONOS LIQUID GLASS DOCK */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-[calc(1.1rem+env(safe-area-inset-bottom))]">
-        <div className="glass-dock pointer-events-auto flex items-center gap-2 rounded-full p-1.5">
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[calc(1.1rem+env(safe-area-inset-bottom))]">
+        <div className="glass-dock pointer-events-auto flex items-center gap-1.5 rounded-full p-1.5">
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="btn-luminous inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold"
+            className="btn-luminous inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs sm:text-sm font-semibold"
           >
             <Camera className="h-4 w-4" />
-            Quét món AI
+            Chụp AI
+          </button>
+          <button
+            type="button"
+            onClick={() => galleryInputRef.current?.click()}
+            className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition hover:scale-[1.02] active:scale-95"
+          >
+            <ImagePlus className="h-4 w-4 text-emerald-500" />
+            Tải ảnh AI
           </button>
           <button
             type="button"
@@ -2056,9 +2089,10 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
               setManualP('');
               setManualC('');
               setManualF('');
+              setFoodAiNote(null);
               setManualModal('intake');
             }}
-            className="glass-pill inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-sm font-semibold transition hover:scale-[1.02] active:scale-95"
+            className="glass-pill inline-flex items-center gap-1 rounded-full px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition hover:scale-[1.02] active:scale-95"
           >
             <Plus className="h-4 w-4" />
             Nhập tay
@@ -2117,8 +2151,41 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
 
             {scanResult && !scanBusy && (
               <div className="space-y-3.5">
+                {scanOcrNote && (
+                  <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2 text-[11px] font-medium text-emerald-500">
+                    {scanOcrNote}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-black/20 p-1 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setScanDetectedType('intake')}
+                    className={`rounded-xl py-2 transition ${
+                      scanDetectedType === 'intake'
+                        ? 'bg-emerald-500 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Nạp vào (Món ăn)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScanDetectedType('burn')}
+                    className={`rounded-xl py-2 transition ${
+                      scanDetectedType === 'burn'
+                        ? 'bg-amber-500 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Đốt tập (Thể dục)
+                  </button>
+                </div>
+
                 <label className="block">
-                  <span className="text-xs text-zinc-400">Tên món ăn</span>
+                  <span className="text-xs text-zinc-400">
+                    {scanDetectedType === 'burn' ? 'Tên buổi tập' : 'Tên món ăn'}
+                  </span>
                   <input
                     type="text"
                     value={scanResult.dish_name}
