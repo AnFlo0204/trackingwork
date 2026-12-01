@@ -287,10 +287,12 @@ interface SculptedTrainerProps {
 function SculptedTrainerMesh({ mood, appearance, pointerRef }: SculptedTrainerProps) {
   const rootRef = useRef<THREE.Group>(null);
   const headGroupRef = useRef<THREE.Group>(null);
+  const ponytailRef = useRef<THREE.Group>(null);
+  const ahogeRef = useRef<THREE.Mesh>(null);
   const leftArmRef = useRef<THREE.Group>(null);
   const rightArmRef = useRef<THREE.Group>(null);
-  const leftPupilRef = useRef<THREE.Mesh>(null);
-  const rightPupilRef = useRef<THREE.Mesh>(null);
+  const leftPupilRef = useRef<THREE.Group>(null);
+  const rightPupilRef = useRef<THREE.Group>(null);
   const leftEyeGroupRef = useRef<THREE.Group>(null);
   const rightEyeGroupRef = useRef<THREE.Group>(null);
   const leftBrowRef = useRef<THREE.Mesh>(null);
@@ -298,36 +300,57 @@ function SculptedTrainerMesh({ mood, appearance, pointerRef }: SculptedTrainerPr
   const mouthRef = useRef<THREE.Mesh>(null);
 
   const smoothAmpRef = useRef(0);
-  const blinkStateRef = useRef({ nextBlink: 2.5, progress: 0 });
+  const blinkStateRef = useRef({ nextBlink: 2.3, progress: 0 });
 
+  // Soft anime porcelain skin
   const skinMat = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        color: appearance.skinTone,
-        roughness: 0.45,
-        metalness: 0.05,
+      new THREE.MeshPhysicalMaterial({
+        color: appearance.skinTone === '#F1C27D' ? '#FDE4D2' : appearance.skinTone,
+        roughness: 0.42,
+        metalness: 0.02,
+        sheen: 0.35,
+        sheenColor: new THREE.Color('#FFC4B4'),
       }),
     [appearance.skinTone],
   );
 
+  // Satin-matte anime techwear jacket
   const outfitMat = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: appearance.outfitColor,
-        roughness: 0.35,
-        metalness: 0.14,
+        roughness: 0.32,
+        metalness: 0.12,
+        clearcoat: 0.25,
       }),
     [appearance.outfitColor],
   );
 
+  // Glossy anime hair with silky sheen
   const hairMat = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
         color: appearance.hairColor,
-        roughness: 0.62,
-        metalness: 0.08,
+        roughness: 0.36,
+        metalness: 0.12,
+        clearcoat: 0.45,
+        clearcoatRoughness: 0.25,
       }),
     [appearance.hairColor],
+  );
+
+  // Luminous anime iris matching outfit accent
+  const irisMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: appearance.outfitColor,
+        emissive: new THREE.Color(appearance.outfitColor),
+        emissiveIntensity: 0.28,
+        roughness: 0.08,
+        clearcoat: 1.0,
+      }),
+    [appearance.outfitColor],
   );
 
   useFrame((state, delta) => {
@@ -343,21 +366,27 @@ function SculptedTrainerMesh({ mood, appearance, pointerRef }: SculptedTrainerPr
     if (rootRef.current) {
       const idleY =
         mood === 'on_track'
-          ? Math.abs(Math.sin(t * 2.6)) * 0.055
-          : Math.sin(t * 2.0) * 0.028;
-      rootRef.current.position.y = -0.5 + idleY + amp * 0.025;
+          ? Math.abs(Math.sin(t * 2.8)) * 0.055
+          : Math.sin(t * 2.1) * 0.028;
+      rootRef.current.position.y = -0.58 + idleY + amp * 0.03;
       rootRef.current.rotation.y = THREE.MathUtils.lerp(
         rootRef.current.rotation.y,
-        pointerRef.current.x * 0.22,
+        pointerRef.current.x * 0.2,
         delta * 5,
       );
     }
 
     if (headGroupRef.current) {
-      const talkNod = amp > 0.03 ? Math.sin(t * 15) * amp * 0.08 : 0;
-      const targetHeadY = pointerRef.current.x * 0.42;
-      const targetHeadX = -pointerRef.current.y * 0.22 + (mood === 'lazy_log' ? 0.12 : 0) + talkNod;
-      const targetHeadZ = mood === 'weight_up' ? 0.12 : mood === 'over_calories' ? -0.05 : 0;
+      const talkNod = amp > 0.03 ? Math.sin(t * 15) * amp * 0.085 : 0;
+      const targetHeadY = pointerRef.current.x * 0.44;
+      const targetHeadX =
+        -pointerRef.current.y * 0.2 + (mood === 'lazy_log' ? 0.1 : 0) + talkNod;
+      const targetHeadZ =
+        mood === 'weight_up'
+          ? 0.13
+          : mood === 'over_calories'
+            ? -0.06
+            : Math.sin(t * 1.4) * 0.03;
 
       headGroupRef.current.rotation.y = THREE.MathUtils.lerp(
         headGroupRef.current.rotation.y,
@@ -376,268 +405,456 @@ function SculptedTrainerMesh({ mood, appearance, pointerRef }: SculptedTrainerPr
       );
     }
 
-    const pupilX = THREE.MathUtils.clamp(pointerRef.current.x * 0.026, -0.028, 0.028);
-    const pupilY = THREE.MathUtils.clamp(pointerRef.current.y * 0.018, -0.02, 0.02);
+    // Secondary hair physics: lively ponytail & ahoge sway
+    if (ponytailRef.current) {
+      const targetSwayZ =
+        -pointerRef.current.x * 0.28 + Math.sin(t * 2.6) * 0.07 + amp * Math.sin(t * 14) * 0.08;
+      const targetSwayX = 0.25 + Math.cos(t * 2.1) * 0.05 + amp * 0.14;
+      ponytailRef.current.rotation.z = THREE.MathUtils.lerp(
+        ponytailRef.current.rotation.z,
+        targetSwayZ,
+        delta * 6,
+      );
+      ponytailRef.current.rotation.x = THREE.MathUtils.lerp(
+        ponytailRef.current.rotation.x,
+        targetSwayX,
+        delta * 6,
+      );
+    }
+
+    if (ahogeRef.current) {
+      ahogeRef.current.rotation.z = 0.18 + Math.sin(t * 4.2) * 0.08 + amp * 0.25;
+    }
+
+    // Expressive anime iris tracking
+    const pupilX = THREE.MathUtils.clamp(pointerRef.current.x * 0.022, -0.024, 0.024);
+    const pupilY = THREE.MathUtils.clamp(pointerRef.current.y * 0.016, -0.018, 0.018);
     if (leftPupilRef.current && rightPupilRef.current) {
       leftPupilRef.current.position.x = THREE.MathUtils.lerp(
         leftPupilRef.current.position.x,
         pupilX,
-        delta * 12,
+        delta * 14,
       );
       leftPupilRef.current.position.y = THREE.MathUtils.lerp(
         leftPupilRef.current.position.y,
         pupilY,
-        delta * 12,
+        delta * 14,
       );
       rightPupilRef.current.position.x = THREE.MathUtils.lerp(
         rightPupilRef.current.position.x,
         pupilX,
-        delta * 12,
+        delta * 14,
       );
       rightPupilRef.current.position.y = THREE.MathUtils.lerp(
         rightPupilRef.current.position.y,
         pupilY,
-        delta * 12,
+        delta * 14,
       );
     }
 
+    // Crisp natural anime blink
     if (t > blinkStateRef.current.nextBlink) {
-      blinkStateRef.current.progress += delta * 14;
+      blinkStateRef.current.progress += delta * 16;
       if (blinkStateRef.current.progress >= Math.PI) {
         blinkStateRef.current.progress = 0;
-        blinkStateRef.current.nextBlink = t + 2.4 + Math.random() * 2.6;
+        blinkStateRef.current.nextBlink = t + 2.2 + Math.random() * 2.6;
       }
     }
-    const blinkScaleY = Math.max(0.08, 1 - Math.sin(blinkStateRef.current.progress) * 0.92);
+    const blinkScaleY = Math.max(0.06, 1 - Math.sin(blinkStateRef.current.progress) * 0.94);
     if (leftEyeGroupRef.current && rightEyeGroupRef.current) {
       leftEyeGroupRef.current.scale.y = blinkScaleY;
       rightEyeGroupRef.current.scale.y = blinkScaleY;
     }
 
+    // Expressive anime brows
     if (leftBrowRef.current && rightBrowRef.current) {
-      let leftAngle = 0;
-      let rightAngle = 0;
+      let leftAngle = 0.06;
+      let rightAngle = -0.06;
       let browY = 0.21;
       if (mood === 'over_calories') {
-        leftAngle = -0.28;
-        rightAngle = 0.28;
+        leftAngle = -0.32;
+        rightAngle = 0.32;
         browY = 0.19;
       } else if (mood === 'weight_up') {
-        leftAngle = 0.16;
-        rightAngle = -0.05;
+        leftAngle = 0.2;
+        rightAngle = -0.06;
         browY = 0.22;
       } else if (mood === 'on_track') {
-        leftAngle = 0.08;
-        rightAngle = -0.08;
+        leftAngle = 0.12;
+        rightAngle = -0.12;
         browY = 0.23;
       }
       leftBrowRef.current.rotation.z = THREE.MathUtils.lerp(
         leftBrowRef.current.rotation.z,
         leftAngle,
-        delta * 6,
+        delta * 7,
       );
       rightBrowRef.current.rotation.z = THREE.MathUtils.lerp(
         rightBrowRef.current.rotation.z,
         rightAngle,
-        delta * 6,
+        delta * 7,
       );
       leftBrowRef.current.position.y = browY;
       rightBrowRef.current.position.y = browY;
     }
 
+    // Real-time Web Audio RMS anime lip-sync
     if (mouthRef.current) {
       if (amp > 0.02) {
-        const openY = 0.3 + amp * 1.45;
-        const openX = 0.85 + Math.sin(t * 20) * amp * 0.25;
-        mouthRef.current.scale.y = THREE.MathUtils.lerp(mouthRef.current.scale.y, openY, delta * 22);
-        mouthRef.current.scale.x = THREE.MathUtils.lerp(mouthRef.current.scale.x, openX, delta * 22);
+        const openY = 0.28 + amp * 1.55;
+        const openX = 0.78 + Math.sin(t * 20) * amp * 0.28;
+        mouthRef.current.scale.y = THREE.MathUtils.lerp(mouthRef.current.scale.y, openY, delta * 24);
+        mouthRef.current.scale.x = THREE.MathUtils.lerp(mouthRef.current.scale.x, openX, delta * 24);
       } else {
-        const idleMouthY = mood === 'on_track' ? 0.55 : mood === 'over_calories' ? 0.35 : 0.26;
-        const idleMouthX = mood === 'on_track' ? 1.1 : 0.85;
+        const idleMouthY = mood === 'on_track' ? 0.52 : mood === 'over_calories' ? 0.34 : 0.24;
+        const idleMouthX = mood === 'on_track' ? 1.05 : 0.78;
         mouthRef.current.scale.y = THREE.MathUtils.lerp(mouthRef.current.scale.y, idleMouthY, delta * 10);
         mouthRef.current.scale.x = THREE.MathUtils.lerp(mouthRef.current.scale.x, idleMouthX, delta * 10);
       }
     }
 
+    // Expressive anime body poses
     if (leftArmRef.current && rightArmRef.current) {
-      const talkGesture = amp > 0.03 ? Math.sin(t * 10) * amp * 0.2 : 0;
-      let lZ = 0.25;
-      let rZ = -0.25;
+      const talkGesture = amp > 0.03 ? Math.sin(t * 11) * amp * 0.22 : 0;
+      let lZ = 0.22;
+      let rZ = -0.22;
       let lX = 0;
       let rX = 0;
 
       if (mood === 'over_calories') {
-        lZ = 0.68;
-        rZ = -0.68;
-        lX = 0.15 + talkGesture;
-        rX = 0.15 - talkGesture;
+        lZ = 0.72;
+        rZ = -0.72;
+        lX = 0.16 + talkGesture;
+        rX = 0.16 - talkGesture;
       } else if (mood === 'on_track') {
-        lZ = 0.35;
-        rZ = -2.45 + Math.sin(t * 4.5) * 0.16;
-        rX = -0.25;
+        lZ = 0.32;
+        rZ = -2.55 + Math.sin(t * 4.8) * 0.18;
+        rX = -0.24;
       } else if (mood === 'weight_up') {
-        lZ = 0.2;
-        rZ = -1.25;
+        lZ = 0.18;
+        rZ = -1.2;
         rX = -0.95;
       } else {
-        lZ = 0.45;
-        rZ = -0.45;
-        lX = -0.55;
-        rX = -0.55 + Math.sin(t * 3) * 0.1;
+        lZ = 0.38;
+        rZ = -2.1 + Math.sin(t * 4.2) * 0.25;
+        lX = -0.35;
+        rX = -0.35;
       }
 
-      leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, lZ, delta * 5);
-      rightArmRef.current.rotation.z = THREE.MathUtils.lerp(rightArmRef.current.rotation.z, rZ, delta * 5);
-      leftArmRef.current.rotation.x = THREE.MathUtils.lerp(leftArmRef.current.rotation.x, lX, delta * 5);
-      rightArmRef.current.rotation.x = THREE.MathUtils.lerp(rightArmRef.current.rotation.x, rX, delta * 5);
+      leftArmRef.current.rotation.z = THREE.MathUtils.lerp(leftArmRef.current.rotation.z, lZ, delta * 6);
+      rightArmRef.current.rotation.z = THREE.MathUtils.lerp(rightArmRef.current.rotation.z, rZ, delta * 6);
+      leftArmRef.current.rotation.x = THREE.MathUtils.lerp(leftArmRef.current.rotation.x, lX, delta * 6);
+      rightArmRef.current.rotation.x = THREE.MathUtils.lerp(rightArmRef.current.rotation.x, rX, delta * 6);
     }
   });
 
   return (
-    <group ref={rootRef} position={[0, -0.5, 0]}>
-      <mesh position={[0, 0.35, 0]} castShadow receiveShadow material={outfitMat}>
-        <capsuleGeometry args={[0.31, 0.48, 12, 24]} />
+    <group ref={rootRef} position={[0, -0.58, 0]}>
+      {/* === ANIME TORSO & CROPPED TECHWEAR JACKET === */}
+      <mesh position={[0, 0.44, 0]} castShadow receiveShadow material={outfitMat}>
+        <cylinderGeometry args={[0.21, 0.18, 0.44, 24]} />
       </mesh>
-      <mesh position={[0, 0.65, 0.22]} rotation={[0.2, 0, 0]}>
-        <torusGeometry args={[0.14, 0.025, 10, 24, Math.PI]} />
-        <meshStandardMaterial color="#FAFAFA" roughness={0.3} />
+      {/* White inner athletic top & collar */}
+      <mesh position={[0, 0.46, 0.14]} castShadow>
+        <boxGeometry args={[0.14, 0.36, 0.11]} />
+        <meshStandardMaterial color="#F8FAFC" roughness={0.35} />
       </mesh>
-      <mesh position={[0, 0.45, 0.3]} castShadow>
-        <boxGeometry args={[0.16, 0.055, 0.04]} />
-        <meshStandardMaterial color="#FAFAFA" roughness={0.25} metalness={0.3} />
+      <mesh position={[0, 0.67, 0.02]} rotation={[0.15, 0, 0]} material={outfitMat}>
+        <torusGeometry args={[0.14, 0.045, 12, 24]} />
       </mesh>
-      <mesh position={[0, 0.78, 0]} material={skinMat} castShadow>
-        <cylinderGeometry args={[0.1, 0.12, 0.18, 18]} />
+      {/* Luminous chest emblem */}
+      <mesh position={[0.11, 0.54, 0.18]}>
+        <circleGeometry args={[0.032, 16]} />
+        <meshStandardMaterial
+          color="#38BDF8"
+          emissive="#38BDF8"
+          emissiveIntensity={0.8}
+        />
       </mesh>
 
+      {/* Sporty pleated skirt / shorts */}
+      <mesh position={[0, 0.15, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.19, 0.29, 0.22, 24]} />
+        <meshStandardMaterial color="#18181B" roughness={0.45} />
+      </mesh>
+      {/* Accent stripe along hem */}
+      <mesh position={[0, 0.055, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.285, 0.012, 8, 32]} />
+        <meshStandardMaterial color={appearance.outfitColor} emissive={appearance.outfitColor} emissiveIntensity={0.3} />
+      </mesh>
+
+      {/* Slender anime neck */}
+      <mesh position={[0, 0.74, 0]} material={skinMat} castShadow>
+        <cylinderGeometry args={[0.072, 0.088, 0.16, 18]} />
+      </mesh>
+
+      {/* === ANIME HEAD & EXPRESSIVE FACE === */}
       <group ref={headGroupRef} position={[0, 1.15, 0]}>
-        <mesh castShadow receiveShadow material={skinMat}>
-          <sphereGeometry args={[0.38, 32, 32]} />
+        {/* Sculpted anime face (slightly fuller cheeks + soft chin taper) */}
+        <mesh scale={[1.0, 1.04, 0.96]} castShadow receiveShadow material={skinMat}>
+          <sphereGeometry args={[0.38, 36, 36]} />
         </mesh>
-        <mesh position={[-0.37, -0.02, 0]} material={skinMat}>
-          <sphereGeometry args={[0.075, 16, 16]} />
-        </mesh>
-        <mesh position={[0.37, -0.02, 0]} material={skinMat}>
-          <sphereGeometry args={[0.075, 16, 16]} />
+        <mesh position={[0, -0.17, 0.05]} scale={[0.72, 0.65, 0.76]} material={skinMat}>
+          <sphereGeometry args={[0.24, 24, 24]} />
         </mesh>
 
-        <mesh position={[0, 0.12, -0.04]} material={hairMat} castShadow>
-          <sphereGeometry args={[0.39, 28, 24, 0, Math.PI * 2, 0, Math.PI * 0.56]} />
+        {/* Delicate anime ears */}
+        <mesh position={[-0.36, -0.02, -0.02]} scale={[0.7, 1.0, 0.6]} material={skinMat}>
+          <sphereGeometry args={[0.068, 14, 14]} />
         </mesh>
-        <mesh position={[-0.12, 0.36, 0.14]} rotation={[0.25, 0, 0.22]} material={hairMat} castShadow>
-          <capsuleGeometry args={[0.09, 0.18, 8, 16]} />
-        </mesh>
-        <mesh position={[0.12, 0.37, 0.12]} rotation={[0.2, 0, -0.2]} material={hairMat} castShadow>
-          <capsuleGeometry args={[0.085, 0.16, 8, 16]} />
+        <mesh position={[0.36, -0.02, -0.02]} scale={[0.7, 1.0, 0.6]} material={skinMat}>
+          <sphereGeometry args={[0.068, 14, 14]} />
         </mesh>
 
+        {/* === LAYERED STYLIZED ANIME HAIR === */}
+        {/* Crown & volumetric back hair */}
+        <mesh position={[0, 0.08, -0.04]} scale={[1.06, 1.05, 1.06]} material={hairMat} castShadow>
+          <sphereGeometry args={[0.395, 32, 28, 0, Math.PI * 2, 0, Math.PI * 0.62]} />
+        </mesh>
+        <mesh position={[0, -0.05, -0.14]} scale={[1.02, 1.05, 0.85]} material={hairMat} castShadow>
+          <sphereGeometry args={[0.37, 24, 24]} />
+        </mesh>
+
+        {/* Signature glossy anime hair highlight halo */}
+        <mesh position={[0, 0.24, 0.04]} rotation={[1.38, 0, 0]}>
+          <torusGeometry args={[0.355, 0.016, 8, 36, Math.PI]} />
+          <meshStandardMaterial color="#FFFFFF" transparent opacity={0.32} roughness={0.1} />
+        </mesh>
+
+        {/* 5 Sculpted Anime Front Bangs framing forehead */}
+        <mesh position={[0, 0.24, 0.34]} rotation={[0.25, 0, 0]} material={hairMat} castShadow>
+          <coneGeometry args={[0.095, 0.28, 12]} />
+        </mesh>
+        <mesh position={[-0.13, 0.25, 0.32]} rotation={[0.22, -0.15, 0.22]} material={hairMat} castShadow>
+          <coneGeometry args={[0.09, 0.29, 12]} />
+        </mesh>
+        <mesh position={[0.13, 0.25, 0.32]} rotation={[0.22, 0.15, -0.22]} material={hairMat} castShadow>
+          <coneGeometry args={[0.09, 0.29, 12]} />
+        </mesh>
+        <mesh position={[-0.26, 0.18, 0.24]} rotation={[0.15, -0.45, 0.38]} material={hairMat} castShadow>
+          <coneGeometry args={[0.085, 0.32, 12]} />
+        </mesh>
+        <mesh position={[0.26, 0.18, 0.24]} rotation={[0.15, 0.45, -0.38]} material={hairMat} castShadow>
+          <coneGeometry args={[0.085, 0.32, 12]} />
+        </mesh>
+
+        {/* Long cheek-framing anime side locks */}
+        <mesh position={[-0.33, -0.14, 0.15]} rotation={[0.08, 0, 0.14]} material={hairMat} castShadow>
+          <capsuleGeometry args={[0.055, 0.34, 8, 14]} />
+        </mesh>
+        <mesh position={[0.33, -0.14, 0.15]} rotation={[0.08, 0, -0.14]} material={hairMat} castShadow>
+          <capsuleGeometry args={[0.055, 0.34, 8, 14]} />
+        </mesh>
+
+        {/* Cute bouncing anime Ahoge (top hair tuft) */}
+        <mesh ref={ahogeRef} position={[0.04, 0.49, 0.04]} rotation={[0.1, 0, 0.25]} material={hairMat}>
+          <coneGeometry args={[0.042, 0.2, 10]} />
+        </mesh>
+
+        {/* Dynamic High Anime Ponytail with outfit scrunchie */}
+        <group ref={ponytailRef} position={[0, 0.28, -0.36]} rotation={[0.25, 0, 0]}>
+          {/* Scrunchie */}
+          <mesh rotation={[Math.PI / 2, 0, 0]} material={outfitMat}>
+            <torusGeometry args={[0.085, 0.032, 10, 20]} />
+          </mesh>
+          {/* Flowing layered ponytail */}
+          <mesh position={[0, -0.26, -0.12]} rotation={[0.32, 0, 0]} material={hairMat} castShadow>
+            <capsuleGeometry args={[0.115, 0.42, 10, 18]} />
+          </mesh>
+          <mesh position={[0, -0.52, -0.22]} rotation={[0.15, 0, 0]} material={hairMat} castShadow>
+            <coneGeometry args={[0.11, 0.32, 14]} />
+          </mesh>
+        </group>
+
+        {/* Optional Accessories */}
         {appearance.accessory === 'headband' && (
-          <mesh position={[0, 0.16, 0.01]} rotation={[0.12, 0, 0]} castShadow>
-            <torusGeometry args={[0.382, 0.042, 12, 36]} />
-            <meshStandardMaterial color={appearance.outfitColor} roughness={0.4} metalness={0.1} />
+          <mesh position={[0, 0.2, 0.02]} rotation={[0.16, 0, 0]} castShadow>
+            <torusGeometry args={[0.395, 0.036, 12, 36]} />
+            <meshStandardMaterial color={appearance.outfitColor} roughness={0.35} />
           </mesh>
         )}
 
         {appearance.accessory === 'glasses' && (
-          <group position={[0, 0.05, 0.36]}>
-            <mesh position={[-0.13, 0, 0]}>
-              <torusGeometry args={[0.085, 0.014, 10, 24]} />
-              <meshStandardMaterial color="#18181B" roughness={0.2} metalness={0.7} />
+          <group position={[0, 0.02, 0.37]}>
+            <mesh position={[-0.14, 0, 0]}>
+              <torusGeometry args={[0.095, 0.012, 10, 28]} />
+              <meshStandardMaterial color="#18181B" roughness={0.2} metalness={0.75} />
             </mesh>
-            <mesh position={[0.13, 0, 0]}>
-              <torusGeometry args={[0.085, 0.014, 10, 24]} />
-              <meshStandardMaterial color="#18181B" roughness={0.2} metalness={0.7} />
+            <mesh position={[0.14, 0, 0]}>
+              <torusGeometry args={[0.095, 0.012, 10, 28]} />
+              <meshStandardMaterial color="#18181B" roughness={0.2} metalness={0.75} />
             </mesh>
             <mesh position={[0, 0.01, 0]}>
-              <boxGeometry args={[0.09, 0.016, 0.016]} />
-              <meshStandardMaterial color="#18181B" roughness={0.2} metalness={0.7} />
+              <boxGeometry args={[0.09, 0.014, 0.014]} />
+              <meshStandardMaterial color="#18181B" roughness={0.2} metalness={0.75} />
             </mesh>
           </group>
         )}
 
-        <group ref={leftEyeGroupRef} position={[-0.13, 0.05, 0.33]}>
-          <mesh>
-            <sphereGeometry args={[0.068, 18, 18]} />
-            <meshStandardMaterial color="#FFFFFF" roughness={0.15} />
+        {/* === LARGE GLOSSY ANIME EYES (LEFT & RIGHT) === */}
+        {/* Left Eye */}
+        <group ref={leftEyeGroupRef} position={[-0.135, 0.015, 0.335]}>
+          {/* Oval sclera */}
+          <mesh scale={[1.0, 1.18, 0.55]}>
+            <sphereGeometry args={[0.086, 22, 22]} />
+            <meshStandardMaterial color="#FFFFFF" roughness={0.12} />
           </mesh>
-          <mesh ref={leftPupilRef} position={[0, 0, 0.052]}>
-            <sphereGeometry args={[0.036, 16, 16]} />
-            <meshStandardMaterial color="#111827" roughness={0.1} metalness={0.2} />
+          {/* Upper dark curved eyelash */}
+          <mesh position={[0, 0.03, 0.044]} rotation={[0.12, 0, 0.08]}>
+            <torusGeometry args={[0.082, 0.015, 8, 24, Math.PI]} />
+            <meshStandardMaterial color="#0F172A" roughness={0.25} />
           </mesh>
+          {/* Iris + Pupil + Twin Starry Catchlights */}
+          <group ref={leftPupilRef} position={[0, 0, 0.045]}>
+            <mesh scale={[0.92, 1.12, 0.35]} material={irisMat}>
+              <sphereGeometry args={[0.062, 20, 20]} />
+            </mesh>
+            <mesh position={[0, 0.006, 0.018]} scale={[0.85, 1.05, 0.3]}>
+              <sphereGeometry args={[0.036, 16, 16]} />
+              <meshStandardMaterial color="#090D16" roughness={0.05} />
+            </mesh>
+            {/* Large upper-left sparkle */}
+            <mesh position={[-0.022, 0.028, 0.028]}>
+              <sphereGeometry args={[0.019, 12, 12]} />
+              <meshStandardMaterial color="#FFFFFF" emissive="#FFFFFF" emissiveIntensity={0.9} />
+            </mesh>
+            {/* Tiny lower-right sparkle */}
+            <mesh position={[0.022, -0.024, 0.026]}>
+              <sphereGeometry args={[0.01, 10, 10]} />
+              <meshStandardMaterial color="#FFFFFF" emissive="#FFFFFF" emissiveIntensity={0.9} />
+            </mesh>
+          </group>
         </group>
 
-        <group ref={rightEyeGroupRef} position={[0.13, 0.05, 0.33]}>
-          <mesh>
-            <sphereGeometry args={[0.068, 18, 18]} />
-            <meshStandardMaterial color="#FFFFFF" roughness={0.15} />
+        {/* Right Eye */}
+        <group ref={rightEyeGroupRef} position={[0.135, 0.015, 0.335]}>
+          <mesh scale={[1.0, 1.18, 0.55]}>
+            <sphereGeometry args={[0.086, 22, 22]} />
+            <meshStandardMaterial color="#FFFFFF" roughness={0.12} />
           </mesh>
-          <mesh ref={rightPupilRef} position={[0, 0, 0.052]}>
-            <sphereGeometry args={[0.036, 16, 16]} />
-            <meshStandardMaterial color="#111827" roughness={0.1} metalness={0.2} />
+          <mesh position={[0, 0.03, 0.044]} rotation={[0.12, 0, -0.08]}>
+            <torusGeometry args={[0.082, 0.015, 8, 24, Math.PI]} />
+            <meshStandardMaterial color="#0F172A" roughness={0.25} />
           </mesh>
+          <group ref={rightPupilRef} position={[0, 0, 0.045]}>
+            <mesh scale={[0.92, 1.12, 0.35]} material={irisMat}>
+              <sphereGeometry args={[0.062, 20, 20]} />
+            </mesh>
+            <mesh position={[0, 0.006, 0.018]} scale={[0.85, 1.05, 0.3]}>
+              <sphereGeometry args={[0.036, 16, 16]} />
+              <meshStandardMaterial color="#090D16" roughness={0.05} />
+            </mesh>
+            <mesh position={[-0.022, 0.028, 0.028]}>
+              <sphereGeometry args={[0.019, 12, 12]} />
+              <meshStandardMaterial color="#FFFFFF" emissive="#FFFFFF" emissiveIntensity={0.9} />
+            </mesh>
+            <mesh position={[0.022, -0.024, 0.026]}>
+              <sphereGeometry args={[0.01, 10, 10]} />
+              <meshStandardMaterial color="#FFFFFF" emissive="#FFFFFF" emissiveIntensity={0.9} />
+            </mesh>
+          </group>
         </group>
 
-        <mesh ref={leftBrowRef} position={[-0.13, 0.21, 0.34]} material={hairMat}>
-          <capsuleGeometry args={[0.018, 0.085, 6, 10]} />
+        {/* Delicate anime eyebrows */}
+        <mesh ref={leftBrowRef} position={[-0.135, 0.21, 0.355]} rotation={[0, 0, Math.PI / 2]} material={hairMat}>
+          <capsuleGeometry args={[0.011, 0.085, 6, 10]} />
         </mesh>
-        <mesh ref={rightBrowRef} position={[0.13, 0.21, 0.34]} material={hairMat}>
-          <capsuleGeometry args={[0.018, 0.085, 6, 10]} />
-        </mesh>
-
-        <mesh position={[0, -0.02, 0.37]} material={skinMat}>
-          <sphereGeometry args={[0.036, 14, 14]} />
+        <mesh ref={rightBrowRef} position={[0.135, 0.21, 0.355]} rotation={[0, 0, Math.PI / 2]} material={hairMat}>
+          <capsuleGeometry args={[0.011, 0.085, 6, 10]} />
         </mesh>
 
-        <mesh position={[-0.22, -0.06, 0.31]}>
+        {/* Tiny cute anime nose */}
+        <mesh position={[0, -0.045, 0.378]} material={skinMat}>
+          <sphereGeometry args={[0.018, 12, 12]} />
+        </mesh>
+
+        {/* Soft rosy anime cheek blush ovals */}
+        <mesh position={[-0.22, -0.09, 0.32]} scale={[1.4, 0.7, 0.4]}>
           <sphereGeometry args={[0.045, 12, 12]} />
-          <meshStandardMaterial color="#FB7185" transparent opacity={0.25} roughness={0.8} />
+          <meshStandardMaterial color="#FB7185" transparent opacity={0.32} roughness={0.8} />
         </mesh>
-        <mesh position={[0.22, -0.06, 0.31]}>
+        <mesh position={[0.22, -0.09, 0.32]} scale={[1.4, 0.7, 0.4]}>
           <sphereGeometry args={[0.045, 12, 12]} />
-          <meshStandardMaterial color="#FB7185" transparent opacity={0.25} roughness={0.8} />
+          <meshStandardMaterial color="#FB7185" transparent opacity={0.32} roughness={0.8} />
         </mesh>
 
-        <mesh ref={mouthRef} position={[0, -0.15, 0.345]} scale={[0.9, 0.4, 0.5]}>
-          <sphereGeometry args={[0.075, 18, 14]} />
-          <meshStandardMaterial color="#9F1239" roughness={0.35} />
+        {/* Expressive anime mouth (lip-synced to Web Audio RMS) */}
+        <mesh ref={mouthRef} position={[0, -0.165, 0.348]} scale={[0.85, 0.4, 0.45]}>
+          <sphereGeometry args={[0.062, 18, 14]} />
+          <meshStandardMaterial color="#E11D48" roughness={0.3} />
         </mesh>
       </group>
 
       {appearance.accessory === 'whistle' && (
-        <group position={[0, 0.52, 0.33]}>
+        <group position={[0, 0.56, 0.24]}>
           <mesh rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.035, 0.035, 0.11, 16]} />
+            <cylinderGeometry args={[0.028, 0.028, 0.095, 16]} />
             <meshStandardMaterial color="#E4E4E7" roughness={0.15} metalness={0.9} />
           </mesh>
         </group>
       )}
 
-      <group ref={leftArmRef} position={[-0.36, 0.62, 0]}>
-        <mesh position={[-0.08, -0.22, 0]} material={outfitMat} castShadow>
-          <capsuleGeometry args={[0.095, 0.22, 8, 16]} />
+      {/* === ANIME ARMS WITH ATHLETIC WRISTBANDS === */}
+      <group ref={leftArmRef} position={[-0.24, 0.58, 0]}>
+        <mesh position={[-0.06, -0.18, 0]} material={outfitMat} castShadow>
+          <capsuleGeometry args={[0.064, 0.22, 8, 16]} />
         </mesh>
-        <mesh position={[-0.08, -0.44, 0]} material={skinMat} castShadow>
-          <sphereGeometry args={[0.09, 16, 16]} />
+        <mesh position={[-0.06, -0.32, 0]} material={skinMat} castShadow>
+          <capsuleGeometry args={[0.052, 0.12, 8, 14]} />
+        </mesh>
+        <mesh position={[-0.06, -0.36, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.054, 0.015, 8, 18]} />
+          <meshStandardMaterial color="#F8FAFC" roughness={0.3} />
+        </mesh>
+        <mesh position={[-0.06, -0.43, 0]} material={skinMat} castShadow>
+          <sphereGeometry args={[0.062, 16, 16]} />
         </mesh>
       </group>
 
-      <group ref={rightArmRef} position={[0.36, 0.62, 0]}>
-        <mesh position={[0.08, -0.22, 0]} material={outfitMat} castShadow>
-          <capsuleGeometry args={[0.095, 0.22, 8, 16]} />
+      <group ref={rightArmRef} position={[0.24, 0.58, 0]}>
+        <mesh position={[0.06, -0.18, 0]} material={outfitMat} castShadow>
+          <capsuleGeometry args={[0.064, 0.22, 8, 16]} />
         </mesh>
-        <mesh position={[0.08, -0.44, 0]} material={skinMat} castShadow>
-          <sphereGeometry args={[0.09, 16, 16]} />
+        <mesh position={[0.06, -0.32, 0]} material={skinMat} castShadow>
+          <capsuleGeometry args={[0.052, 0.12, 8, 14]} />
+        </mesh>
+        <mesh position={[0.06, -0.36, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.054, 0.015, 8, 18]} />
+          <meshStandardMaterial color="#F8FAFC" roughness={0.3} />
+        </mesh>
+        <mesh position={[0.06, -0.43, 0]} material={skinMat} castShadow>
+          <sphereGeometry args={[0.062, 16, 16]} />
         </mesh>
       </group>
 
-      <mesh position={[-0.14, -0.15, 0]} castShadow>
-        <capsuleGeometry args={[0.105, 0.28, 8, 16]} />
-        <meshStandardMaterial color="#18181B" roughness={0.55} />
-      </mesh>
-      <mesh position={[0.14, -0.15, 0]} castShadow>
-        <capsuleGeometry args={[0.105, 0.28, 8, 16]} />
-        <meshStandardMaterial color="#18181B" roughness={0.55} />
-      </mesh>
+      {/* === SLENDER ANIME LEGS, KNEE SOCKS & FUTURISTIC SNEAKERS === */}
+      {[-0.1, 0.1].map((xPos, idx) => (
+        <group key={idx} position={[xPos, -0.08, 0]}>
+          {/* Upper leg */}
+          <mesh position={[0, 0.02, 0]} material={skinMat} castShadow>
+            <capsuleGeometry args={[0.062, 0.16, 8, 16]} />
+          </mesh>
+          {/* Knee-high white sock */}
+          <mesh position={[0, -0.14, 0]} castShadow>
+            <capsuleGeometry args={[0.058, 0.16, 8, 16]} />
+            <meshStandardMaterial color="#F8FAFC" roughness={0.45} />
+          </mesh>
+          {/* Futuristic anime sneaker */}
+          <mesh position={[0, -0.26, 0.04]} scale={[1.0, 0.72, 1.45]} material={outfitMat} castShadow>
+            <sphereGeometry args={[0.082, 18, 16]} />
+          </mesh>
+          {/* Glowing cyan-white sole */}
+          <mesh position={[0, -0.305, 0.04]} scale={[1.05, 0.28, 1.52]}>
+            <sphereGeometry args={[0.082, 16, 12]} />
+            <meshStandardMaterial
+              color="#FFFFFF"
+              emissive="#38BDF8"
+              emissiveIntensity={0.25}
+              roughness={0.2}
+            />
+          </mesh>
+        </group>
+      ))}
     </group>
   );
 }

@@ -153,6 +153,7 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
   }, [toast]);
 
   const [acceptingConsent, setAcceptingConsent] = useState(false);
+  const [consentError, setConsentError] = useState<string | null>(null);
 
   // Slide-Over Settings Drawer & Modals
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -313,12 +314,22 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
 
   const handleAcceptConsent = async () => {
     setAcceptingConsent(true);
+    setConsentError(null);
     try {
-      const res = await signedFetch('/api/health/consent', { method: 'POST' });
-      if (!res.ok) throw new Error('Không thể lưu đồng ý bảo mật.');
+      const res = await signedFetch('/api/health/consent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accepted: true }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(json.error || 'Không thể lưu đồng ý bảo mật.');
+      }
       await mutate();
     } catch (err) {
-      showToast('err', err instanceof Error ? err.message : 'Lỗi xác nhận.');
+      const msg = err instanceof Error ? err.message : 'Lỗi xác nhận bảo mật.';
+      setConsentError(msg);
+      showToast('err', msg);
     } finally {
       setAcceptingConsent(false);
     }
@@ -744,6 +755,7 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
       <div className={`min-h-screen ${canvasBg}`}>
         <HealthConsentModal
           saving={acceptingConsent}
+          errorMessage={consentError}
           onAccept={handleAcceptConsent}
           onBackToChores={() => router.push('/')}
         />

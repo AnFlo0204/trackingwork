@@ -1,40 +1,42 @@
 'use client';
 
 import { useState } from 'react';
-import { Lock, ShieldCheck } from 'lucide-react';
+import { Loader2, Lock, ShieldCheck } from 'lucide-react';
 
 interface HealthConsentModalProps {
   saving: boolean;
+  errorMessage?: string | null;
   onAccept: () => Promise<void>;
   onBackToChores: () => void;
 }
 
 export function HealthConsentModal({
   saving,
+  errorMessage,
   onAccept,
   onBackToChores,
 }: HealthConsentModalProps) {
   const [checked, setChecked] = useState(false);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pt-[calc(env(safe-area-inset-top,20px)+12px)] sm:p-4 bg-black/60 backdrop-blur-[2px]">
-      <div className="w-full max-w-lg bg-white dark:bg-[#0B1215] border-t sm:border border-[#E5E7EB] dark:border-[#334155] rounded-t-3xl sm:rounded-2xl px-5 pt-5 pb-[max(1.75rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl space-y-4 max-h-full overflow-y-auto">
-        <div className="flex items-center gap-2.5">
-          <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] dark:bg-[#064E3B] text-[#059669] dark:text-[#34D399] flex items-center justify-center shrink-0">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center pt-[calc(env(safe-area-inset-top,20px)+12px)] sm:p-4 bg-black/65 backdrop-blur-md">
+      <div className="glass-card w-full max-w-lg rounded-b-none sm:rounded-[28px] px-5 pt-5 pb-[max(1.75rem,env(safe-area-inset-bottom))] sm:p-7 space-y-4 max-h-full overflow-y-auto text-slate-900 dark:text-white">
+        <div className="flex items-center gap-3">
+          <div className="btn-luminous w-11 h-11 rounded-2xl flex items-center justify-center shrink-0">
             <ShieldCheck className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#059669] inline-flex items-center gap-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-500 inline-flex items-center gap-1">
               <Lock className="w-3 h-3" />
               Chính sách &amp; Bảo mật thông tin
             </p>
-            <h2 className="text-base font-bold text-[#111827] dark:text-[#F8FAFC]">
+            <h2 className="text-base font-bold leading-snug">
               Chính sách Bảo mật Thông tin Sức khỏe
             </h2>
           </div>
         </div>
 
-        <div className="rounded-2xl bg-[#F8F9FA] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] p-4 space-y-2.5 text-xs leading-relaxed text-[#374151] dark:text-[#CBD5E1]">
+        <div className="glass-card-inner p-4 space-y-2.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
           <p>
             <strong>1. Quyền riêng tư tuyệt đối:</strong> Toàn bộ dữ liệu chiều cao, cân nặng, BMI,
             nhật ký calo và ảnh bữa ăn là thông tin cá nhân của riêng bạn.
@@ -59,23 +61,30 @@ export function HealthConsentModal({
           </p>
         </div>
 
-        <label className="flex items-start gap-2.5 cursor-pointer select-none">
+        <label className="flex items-start gap-2.5 cursor-pointer select-none py-1">
           <input
             type="checkbox"
             checked={checked}
             onChange={(e) => setChecked(e.target.checked)}
-            className="mt-0.5 w-4 h-4 accent-[#059669] shrink-0"
+            className="mt-0.5 w-5 h-5 accent-emerald-500 shrink-0 rounded"
           />
-          <span className="text-xs font-medium text-[#111827] dark:text-[#F8FAFC]">
+          <span className="text-xs font-semibold leading-snug">
             Tôi đã đọc và đồng ý với Chính sách Bảo mật Thông tin Sức khỏe
           </span>
         </label>
 
-        <div className="flex items-center gap-2 pt-1">
+        {errorMessage && (
+          <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs font-medium text-rose-500">
+            {errorMessage}
+          </div>
+        )}
+
+        <div className="flex items-center gap-2.5 pt-1">
           <button
             type="button"
             onClick={onBackToChores}
-            className="h-11 px-4 rounded-xl border border-[#E5E7EB] dark:border-[#334155] text-xs font-semibold text-[#6B7280] dark:text-[#CBD5E1]"
+            disabled={saving}
+            className="glass-pill h-12 px-5 rounded-full text-xs font-semibold transition active:scale-95 disabled:opacity-50"
           >
             Quay lại
           </button>
@@ -83,8 +92,9 @@ export function HealthConsentModal({
             type="button"
             disabled={!checked || saving}
             onClick={() => void onAccept()}
-            className="flex-1 h-11 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-40 text-white text-sm font-semibold transition"
+            className="btn-luminous flex-1 h-12 rounded-full disabled:opacity-40 text-sm font-semibold inline-flex items-center justify-center gap-2"
           >
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
             {saving ? 'Đang lưu...' : 'Tiếp tục'}
           </button>
         </div>
