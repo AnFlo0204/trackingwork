@@ -69,7 +69,7 @@ const nextConfig = {
   productionBrowserSourceMaps: false,
   poweredByHeader: false,
   experimental: {
-    serverComponentsExternalPackages: ['msedge-tts'],
+    serverComponentsExternalPackages: ['msedge-tts', 'exceljs'],
   },
   images: {
     unoptimized: true,

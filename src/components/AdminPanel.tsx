@@ -698,7 +698,7 @@ export function AdminPanel({
               className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition hover:scale-[1.02]"
             >
               <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-500" />
-              Xuất CSV
+              Xuất Excel (.xlsx)
             </a>
             <a
               href="/health"
