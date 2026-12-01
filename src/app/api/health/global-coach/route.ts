@@ -3,6 +3,9 @@ import { NextResponse } from 'next/server';
 import { getAuthenticatedSession } from '@/lib/auth';
 import {
   DEFAULT_GLOBAL_COACH_CONFIG,
+  normalizeCoachPhrases,
+  type CoachPhrases,
+  type CoachVoiceGender,
   type GlobalCoachConfig,
 } from '@/lib/healthTypes';
 import { verifySignedRequest } from '@/lib/requestIntegrity';
@@ -39,12 +42,17 @@ function parseGlobalCoachRow(raw: unknown): StoredGlobalCoachRow {
     typeof obj.storage_path === 'string' && obj.storage_path.trim()
       ? obj.storage_path.trim()
       : null;
+  const coach_phrases = normalizeCoachPhrases(obj.coach_phrases);
+  const coach_voice_gender: CoachVoiceGender =
+    obj.coach_voice_gender === 'male' ? 'male' : 'female';
 
   return {
     glb_url,
     version_timestamp,
     model_scale,
     model_y_offset,
+    coach_phrases,
+    coach_voice_gender,
     storage_path,
   };
 }
@@ -94,15 +102,61 @@ export async function POST(req: Request) {
 
   try {
     const body = JSON.parse(verified.rawText || '{}') as {
-      action?: 'create_upload_url' | 'publish';
+      action?: 'create_upload_url' | 'publish' | 'save_phrases';
       fileName?: string;
       fileSize?: number;
       storagePath?: string | null;
       model_scale?: number;
       model_y_offset?: number;
+      coach_phrases?: unknown;
+      coach_voice_gender?: CoachVoiceGender;
     };
 
     const supabase = getSupabaseAdmin();
+
+    if (body.action === 'save_phrases') {
+      const { data: existingRow } = await supabase
+        .from('app_config')
+        .select('value')
+        .eq('key', CONFIG_KEY)
+        .maybeSingle();
+
+      const current = parseGlobalCoachRow(existingRow?.value);
+      const nextPhrases: CoachPhrases = normalizeCoachPhrases(body.coach_phrases);
+      const nextVoice: CoachVoiceGender =
+        body.coach_voice_gender === 'male' ? 'male' : 'female';
+
+      const nextValue: StoredGlobalCoachRow = {
+        ...current,
+        coach_phrases: nextPhrases,
+        coach_voice_gender: nextVoice,
+      };
+
+      const { error: upsertErr } = await supabase.from('app_config').upsert(
+        {
+          key: CONFIG_KEY,
+          value: nextValue,
+          updated_at: new Date().toISOString(),
+          updated_by: session.profile.id,
+        },
+        { onConflict: 'key' },
+      );
+
+      if (upsertErr) {
+        return NextResponse.json({ error: upsertErr.message }, { status: 500 });
+      }
+
+      return NextResponse.json({
+        globalCoach: {
+          glb_url: nextValue.glb_url,
+          version_timestamp: nextValue.version_timestamp,
+          model_scale: nextValue.model_scale,
+          model_y_offset: nextValue.model_y_offset,
+          coach_phrases: nextValue.coach_phrases,
+          coach_voice_gender: nextValue.coach_voice_gender,
+        } satisfies GlobalCoachConfig,
+      });
+    }
 
     if (body.action === 'create_upload_url') {
       const fileName = String(body.fileName || '').trim().toLowerCase();
@@ -183,6 +237,7 @@ export async function POST(req: Request) {
     }
 
     const nextValue: StoredGlobalCoachRow = {
+      ...current,
       glb_url: nextGlbUrl,
       version_timestamp: nowTs,
       model_scale: nextScale,

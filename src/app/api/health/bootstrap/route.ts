@@ -70,6 +70,8 @@ function sanitizeGlobalCoach(raw: unknown): GlobalCoachConfig {
     version_timestamp,
     model_scale,
     model_y_offset,
+    coach_phrases: normalizeCoachPhrases(obj.coach_phrases),
+    coach_voice_gender: obj.coach_voice_gender === 'male' ? 'male' : 'female',
   };
 }
 

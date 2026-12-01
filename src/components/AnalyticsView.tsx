@@ -1,17 +1,7 @@
 'use client';
 
-import { useMemo, useState, type FormEvent } from 'react';
-import {
-  AlertTriangle,
-  Award,
-  BarChart3,
-  CheckCircle2,
-  ChevronDown,
-  Coins,
-  Plus,
-  Trash2,
-  Wallet,
-} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Award, CalendarClock, CheckCircle2, Crown, Flame, Medal, Trophy } from 'lucide-react';
 import type {
   Chore,
   ChoreLogItem,
@@ -22,8 +12,7 @@ import type {
   WeeklyFundConfig,
   WeeklySettlementRow,
 } from '@/lib/types';
-import { formatIsoToVn, getVnPeriodBounds } from '@/lib/time';
-import { signedFetch } from '@/lib/requestSigner';
+import { formatUtcMsToVn, getVnPeriodBounds } from '@/lib/time';
 import { MemberAvatar } from './MemberAvatar';
 
 interface AnalyticsViewProps {
@@ -41,628 +30,329 @@ interface AnalyticsViewProps {
   onRefresh: () => Promise<void>;
 }
 
-const CHART_PALETTE = [
-  '#059669',
-  '#0284C7',
-  '#D97706',
-  '#4F46E5',
-  '#0D9488',
-  '#DC2626',
-  '#65A30D',
-  '#9333EA',
-  '#EA580C',
-  '#475569',
-];
-
-function formatCompactK(amount: number): string {
-  const abs = Math.abs(Math.round(amount));
-  if (abs >= 1000 && abs % 1000 === 0) {
-    return `${abs / 1000}k`;
-  }
-  return `${abs.toLocaleString('vi-VN')}đ`;
+function formatResetCountdown(ms: number): string {
+  const safe = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(safe / 86400);
+  const hours = Math.floor((safe % 86400) / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  if (days > 0) return `${days} ngày ${hours}g ${mins}p`;
+  return `${hours}g ${mins}p`;
 }
 
 export function AnalyticsView({
   chores,
   logs,
   members,
-  penalties,
-  weeklySettlement,
-  sharedPartyFund,
-  weeklyFundConfig,
-  featureFlags,
   serverNowIso,
-  isAdmin,
   meId,
-  onRefresh,
 }: AnalyticsViewProps) {
-  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
-  const [penaltyFormOpen, setPenaltyFormOpen] = useState(false);
-  const [penProfileId, setPenProfileId] = useState('');
-  const [penChoreId, setPenChoreId] = useState('');
-  const [penAmount, setPenAmount] = useState('20000');
-  const [penReason, setPenReason] = useState('');
-  const [submittingPenalty, setSubmittingPenalty] = useState(false);
+  const initialNowMs = Date.parse(serverNowIso) || Date.now();
+  const [nowMs, setNowMs] = useState(initialNowMs);
 
-  const serverNowMs = Date.parse(serverNowIso) || Date.now();
-  const { startOfDayUtcMs, startOfWeekUtcMs } = useMemo(
-    () => getVnPeriodBounds(serverNowMs),
-    [serverNowMs],
-  );
+  useEffect(() => {
+    setNowMs(Date.parse(serverNowIso) || Date.now());
+  }, [serverNowIso]);
 
-  const memberStats = useMemo(() => {
-    const activeProfiles = members.filter(
-      (m) => m.role === 'member' || logs.some((l) => l.profile_id === m.id),
-    );
-    const chorePointsMap = new Map(chores.map((c) => [c.id, Number(c.points || 0)]));
-    const settlementMap = new Map(weeklySettlement.map((s) => [s.profile_id, s]));
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs((prev) => prev + 30_000), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Exact Vietnam Calendar Week (Monday 00:00:00 -> Sunday 23:59:59 UTC+7)
+  const { startOfWeekUtcMs, nextWeekUtcMs, weekRangeLabel, timeToResetMs } = useMemo(() => {
+    const { startOfWeekUtcMs: startMs } = getVnPeriodBounds(nowMs);
+    const nextMs = startMs + 7 * 86_400_000;
+    const endDisplayMs = nextMs - 1000;
+    const startStr = formatUtcMsToVn(startMs).slice(0, 10);
+    const endStr = formatUtcMsToVn(endDisplayMs).slice(0, 10);
+    return {
+      startOfWeekUtcMs: startMs,
+      nextWeekUtcMs: nextMs,
+      weekRangeLabel: `T2 ${startStr.slice(0, 5)} 00:00 → CN ${endStr.slice(0, 5)} 23:59`,
+      timeToResetMs: Math.max(0, nextMs - nowMs),
+    };
+  }, [nowMs]);
+
+  const chorePointsMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of chores) map.set(c.id, Number(c.points || 1));
+    return map;
+  }, [chores]);
+
+  // Weekly Leaderboard strictly filtered to current calendar week [Mon 00:00, next Mon 00:00)
+  const { leaderboard, totalWeekChores, totalWeekPoints, topChores } = useMemo(() => {
+    const activeMembers = members.filter((m) => m.is_active);
     const map = new Map<
       string,
-      { profile: ProfilePublic; count: number; points: number; bonusVnd: number }
+      {
+        profile: ProfilePublic;
+        points: number;
+        count: number;
+      }
     >();
 
-    for (const p of activeProfiles) {
-      const sRow = settlementMap.get(p.id);
-      map.set(p.id, {
-        profile: p,
-        count: 0,
-        points: 0,
-        bonusVnd: sRow ? Number(sRow.total_bounty_earned || 0) : 0,
-      });
+    for (const m of activeMembers) {
+      map.set(m.id, { profile: m, points: 0, count: 0 });
     }
 
+    const choreCounts = new Map<string, { title: string; count: number }>();
+    let totalCount = 0;
+    let totalPts = 0;
+
     for (const log of logs) {
+      if (log.quality_status === 'reopened') continue;
+      const ts = Date.parse(log.server_timestamp);
+      if (!Number.isFinite(ts) || ts < startOfWeekUtcMs || ts >= nextWeekUtcMs) continue;
+
+      const pts = Number(log.points_awarded ?? chorePointsMap.get(log.chore_id) ?? 1);
+      totalCount += 1;
+      totalPts += pts;
+
       const existing = map.get(log.profile_id);
       if (existing) {
-        const earned =
-          Number(log.points_earned ?? 0) > 0
-            ? Number(log.points_earned)
-            : Number(log.points_awarded || 0) > 0
-              ? Number(log.points_awarded)
-              : chorePointsMap.get(log.chore_id) || 0;
+        existing.points += pts;
         existing.count += 1;
-        existing.points += earned;
-        existing.bonusVnd += Number(log.bonus_awarded || 0);
+      }
+
+      const prevChore = choreCounts.get(log.chore_id);
+      if (prevChore) {
+        prevChore.count += 1;
+      } else {
+        choreCounts.set(log.chore_id, { title: log.chore_title, count: 1 });
       }
     }
 
-    return Array.from(map.values()).sort((a, b) => {
-      if (b.points !== a.points) return b.points - a.points;
-      return b.count - a.count;
-    });
-  }, [members, logs, chores, weeklySettlement]);
+    const sorted = Array.from(map.values()).sort(
+      (a, b) =>
+        b.points - a.points ||
+        b.count - a.count ||
+        a.profile.display_name.localeCompare(b.profile.display_name, 'vi'),
+    );
 
-  const choreStats = useMemo(() => {
-    const map = new Map<string, { title: string; count: number }>();
-    for (const log of logs) {
-      const prev = map.get(log.chore_id) || { title: log.chore_title, count: 0 };
-      prev.count += 1;
-      map.set(log.chore_id, prev);
-    }
-    return Array.from(map.values()).sort((a, b) => b.count - a.count);
-  }, [logs]);
+    const sortedChores = Array.from(choreCounts.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
 
-  const missedDuties = useMemo(() => {
-    if (!featureFlags.penalty_fund) return [];
-    return chores
-      .filter((c) => c.is_active && (c.frequency === 'daily' || c.frequency === 'weekly'))
-      .filter((c) => {
-        const threshold = c.frequency === 'daily' ? startOfDayUtcMs : startOfWeekUtcMs;
-        return !logs.some((l) => l.chore_id === c.id && Date.parse(l.server_timestamp) >= threshold);
-      });
-  }, [chores, logs, featureFlags.penalty_fund, startOfDayUtcMs, startOfWeekUtcMs]);
+    return {
+      leaderboard: sorted,
+      totalWeekChores: totalCount,
+      totalWeekPoints: totalPts,
+      topChores: sortedChores,
+    };
+  }, [members, logs, startOfWeekUtcMs, nextWeekUtcMs, chorePointsMap]);
 
-  const totalLogs = logs.length;
-  const maxChoreCount = Math.max(1, ...choreStats.map((c) => c.count));
-
-  const donutSegments = useMemo(() => {
-    const contributors = memberStats.filter((m) => m.count > 0);
-    if (contributors.length === 0) return [];
-    const total = contributors.reduce((s, m) => s + m.count, 0);
-    const radius = 44;
-    const circumference = 2 * Math.PI * radius;
-    let cumulative = 0;
-
-    return contributors.map((item, idx) => {
-      const frac = item.count / total;
-      const dash = frac * circumference;
-      const offset = -cumulative * circumference;
-      cumulative += frac;
-      return {
-        id: item.profile.id,
-        name: item.profile.display_name,
-        count: item.count,
-        percent: Math.round(frac * 100),
-        color: CHART_PALETTE[idx % CHART_PALETTE.length],
-        dashArray: `${dash} ${circumference - dash}`,
-        dashOffset: offset,
-      };
-    });
-  }, [memberStats]);
-
-  const fundSummary = useMemo(() => {
-    let unpaid = 0;
-    let paid = 0;
-    for (const p of penalties) {
-      if (p.status === 'paid') paid += p.amount;
-      else unpaid += p.amount;
-    }
-    return { unpaid, paid, total: unpaid + paid };
-  }, [penalties]);
-
-  async function handleAddPenalty(e: FormEvent) {
-    e.preventDefault();
-    if (!penProfileId || !penReason.trim()) return;
-    setSubmittingPenalty(true);
-    try {
-      const res = await signedFetch('/api/admin/penalties', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          profile_id: penProfileId,
-          chore_id: penChoreId || null,
-          amount: Number(penAmount || 20000),
-          reason: penReason.trim(),
-        }),
-      });
-      if (res.ok) {
-        setPenReason('');
-        setPenaltyFormOpen(false);
-        await onRefresh();
-      }
-    } finally {
-      setSubmittingPenalty(false);
-    }
-  }
-
-  async function togglePenaltyPaid(item: PenaltyItem) {
-    await signedFetch('/api/admin/penalties', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id: item.id,
-        status: item.status === 'paid' ? 'unpaid' : 'paid',
-      }),
-    });
-    await onRefresh();
-  }
-
-  async function deletePenalty(id: string) {
-    await signedFetch(`/api/admin/penalties?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-    await onRefresh();
-  }
-
-  const nonAdminMembers = members.filter((m) => m.role === 'member');
+  const maxPoints = Math.max(1, leaderboard[0]?.points || 1);
+  const topThree = leaderboard.slice(0, 3);
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-      {/* 1. Weekly Settlement — Single-Line Rows with Smart Delta Pills & Tap-to-Expand */}
-      {weeklyFundConfig.enabled && (
-        <section className="bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl p-4 space-y-2">
-          <div className="flex items-center justify-between gap-2 pb-1">
-            <div className="flex items-center gap-2">
-              <Wallet className="w-4 h-4 text-[#059669]" />
-              <h2 className="text-sm font-bold text-[#111827] dark:text-[#F8FAFC]">Quỹ tuần</h2>
-            </div>
-            <span className="px-2 py-0.5 rounded-full bg-[#FFFBEB] dark:bg-[#451A03] text-[11px] font-semibold text-[#B45309] dark:text-[#FCD34D] tabular-nums">
-              Quỹ chung: {sharedPartyFund.balance.toLocaleString('vi-VN')}đ
+    <div className="space-y-6">
+      {/* HERO HEADER: CALENDAR WEEK RESET STATUS */}
+      <section className="glass-card p-6 sm:p-7">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-emerald-500">
+              <Trophy className="h-3.5 w-3.5" />
+              Bảng xếp hạng điểm tuần chuẩn
             </span>
+            <h2 className="mt-1 text-2xl font-extrabold tracking-tight">
+              Thi đua việc nhà tuần này
+            </h2>
+            <p className="mt-1 text-xs text-slate-400 tabular-nums">{weekRangeLabel} (Giờ VN)</p>
           </div>
 
-          {weeklySettlement.length === 0 ? (
-            <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] py-3">Trống</p>
-          ) : (
-            <div className="divide-y divide-[#F3F4F6] dark:divide-[#334155]">
-              {weeklySettlement.map((row) => {
-                const plusDelta =
-                  (row.total_bonuses || 0) +
-                  (row.total_bounty_earned || 0) +
-                  (row.total_refunds || 0);
-                const minusDelta =
-                  (row.total_penalties || 0) + (row.total_bounty_paid || 0);
-                const isExpanded = expandedRowId === row.profile_id;
+          <div className="glass-card-inner flex items-center gap-3 px-4 py-3">
+            <CalendarClock className="h-5 w-5 text-cyan-400 shrink-0" />
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Tự động reset Thứ 2 • 00:00
+              </div>
+              <div className="mt-0.5 text-sm font-bold text-emerald-500 tabular-nums">
+                Còn {formatResetCountdown(timeToResetMs)}
+              </div>
+            </div>
+          </div>
+        </div>
 
-                return (
-                  <div key={row.profile_id} className="border-[#F3F4F6] dark:border-[#334155]">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedRowId((prev) => (prev === row.profile_id ? null : row.profile_id))
-                      }
-                      className="w-full py-3 flex items-center justify-between gap-2 text-left hover:bg-[#F8F9FA]/60 dark:hover:bg-[#0F172A]/40 -mx-1 px-1 rounded-lg transition"
+        {/* Weekly Summary Strip */}
+        <div className="mt-5 grid grid-cols-3 gap-3">
+          <div className="glass-card-inner p-3.5 text-center">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Lượt hoàn thành
+            </div>
+            <div className="mt-1 text-2xl font-extrabold tabular-nums">{totalWeekChores}</div>
+          </div>
+          <div className="glass-card-inner p-3.5 text-center">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Tổng điểm tuần
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-emerald-500 tabular-nums">
+              {totalWeekPoints}
+            </div>
+          </div>
+          <div className="glass-card-inner p-3.5 text-center">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Thành viên
+            </div>
+            <div className="mt-1 text-2xl font-extrabold tabular-nums">{leaderboard.length}</div>
+          </div>
+        </div>
+      </section>
+
+      {/* TOP 3 PODIUM SHOWCASE */}
+      {topThree.length > 0 && (
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {topThree.map((entry, idx) => {
+            const isFirst = idx === 0;
+            const isSecond = idx === 1;
+            const badgeColor = isFirst
+              ? 'from-amber-400 to-yellow-500 text-amber-950 shadow-[0_0_24px_rgba(251,191,36,0.45)]'
+              : isSecond
+                ? 'from-slate-300 to-slate-400 text-slate-900 shadow-[0_0_18px_rgba(148,163,184,0.35)]'
+                : 'from-amber-600 to-orange-700 text-white shadow-[0_0_18px_rgba(217,119,6,0.35)]';
+
+            return (
+              <div
+                key={entry.profile.id}
+                className={`glass-card flex flex-col items-center p-6 text-center transition hover:-translate-y-0.5 ${
+                  isFirst ? 'ring-1 ring-amber-400/40' : ''
+                }`}
+              >
+                <div
+                  className={`mb-3 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br font-extrabold text-xs ${badgeColor}`}
+                >
+                  {isFirst ? (
+                    <Crown className="h-4 w-4" />
+                  ) : isSecond ? (
+                    <Medal className="h-4 w-4" />
+                  ) : (
+                    <Award className="h-4 w-4" />
+                  )}
+                </div>
+
+                <MemberAvatar
+                  name={entry.profile.display_name}
+                  avatarUrl={entry.profile.avatar_url}
+                  size="lg"
+                />
+
+                <div className="mt-3 flex items-center gap-1.5">
+                  <span className="text-base font-bold">{entry.profile.display_name}</span>
+                  {entry.profile.id === meId && (
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500">
+                      Bạn
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-2 text-3xl font-extrabold tracking-[-0.03em] text-emerald-500 tabular-nums">
+                  {entry.points}
+                  <span className="ml-1 text-xs font-semibold text-slate-400">điểm</span>
+                </div>
+                <div className="mt-1 inline-flex items-center gap-1 text-xs text-slate-400 tabular-nums">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                  {entry.count} lượt làm việc
+                </div>
+              </div>
+            );
+          })}
+        </section>
+      )}
+
+      {/* FULL WEEKLY RANKING LIST */}
+      <section className="glass-card p-5 sm:p-7">
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="text-sm font-bold">Chi tiết xếp hạng toàn nhà</h3>
+          <span className="text-xs text-slate-400 tabular-nums">Hạng 1 → {leaderboard.length}</span>
+        </div>
+
+        <div className="space-y-3">
+          {leaderboard.map((entry, idx) => {
+            const pct = Math.round((entry.points / maxPoints) * 100);
+            const isMe = entry.profile.id === meId;
+            return (
+              <div
+                key={entry.profile.id}
+                className={`glass-card-inner p-4 transition ${
+                  isMe ? 'ring-1 ring-emerald-500/40' : ''
+                }`}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-extrabold tabular-nums ${
+                        idx === 0
+                          ? 'bg-amber-400/20 text-amber-400'
+                          : idx === 1
+                            ? 'bg-slate-400/20 text-slate-300'
+                            : idx === 2
+                              ? 'bg-orange-500/20 text-orange-400'
+                              : 'bg-white/5 text-slate-400'
+                      }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <MemberAvatar
-                          name={row.display_name}
-                          avatarUrl={row.avatar_url}
-                          size="md"
-                        />
-                        <p className="text-sm font-semibold text-[#111827] dark:text-[#F8FAFC] truncate">
-                          {row.display_name}
-                        </p>
-                      </div>
-
-                      {/* Middle Smart Delta Pills (hidden if 0đ) */}
-                      <div className="flex items-center gap-1 shrink-0 tabular-nums">
-                        {plusDelta > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-[#ECFDF5] dark:bg-[#064E3B] text-[#059669] dark:text-[#34D399] text-[11px] font-bold">
-                            +{formatCompactK(plusDelta)}
-                          </span>
-                        )}
-                        {minusDelta > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-md bg-[#FEF2F2] dark:bg-[#450A0A] text-[#DC2626] dark:text-[#F87171] text-[11px] font-bold">
-                            -{formatCompactK(minusDelta)}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Right Bold Net Payout */}
-                      <div className="flex items-center gap-1 shrink-0 tabular-nums">
-                        <span className="text-sm font-bold text-[#059669] dark:text-[#34D399]">
-                          {row.current_balance.toLocaleString('vi-VN')}đ
-                        </span>
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 text-[#9CA3AF] transition-transform ${
-                            isExpanded ? 'rotate-180' : ''
-                          }`}
-                        />
-                      </div>
-                    </button>
-
-                    {isExpanded && (
-                      <div className="pb-2.5 pl-10 pr-1 text-[11px] text-[#6B7280] dark:text-[#94A3B8] tabular-nums">
-                        {row.weekly_allowance.toLocaleString('vi-VN')}đ
-                        {plusDelta > 0 ? ` • +${formatCompactK(plusDelta)}` : ''}
-                        {minusDelta > 0 ? ` • -${formatCompactK(minusDelta)}` : ''}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 2. Leaderboard */}
-      {featureFlags.gamification && (
-        <section className="bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl p-4 space-y-2">
-          <div className="flex items-center justify-between pb-1">
-            <div className="flex items-center gap-2">
-              <Award className="w-4 h-4 text-[#059669]" />
-              <h2 className="text-sm font-bold text-[#111827] dark:text-[#F8FAFC]">Xếp hạng</h2>
-            </div>
-            <span className="text-xs text-[#6B7280] dark:text-[#94A3B8] tabular-nums">
-              {totalLogs} lượt
-            </span>
-          </div>
-
-          {memberStats.length === 0 ? (
-            <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] py-3">Trống</p>
-          ) : (
-            <div className="divide-y divide-[#F3F4F6] dark:divide-[#334155]">
-              {memberStats.map((entry, idx) => {
-                const isMe = entry.profile.id === meId;
-                return (
-                  <div
-                    key={entry.profile.id}
-                    className={`py-2.5 flex items-center justify-between gap-3 ${
-                      isMe ? 'bg-[#ECFDF5]/60 dark:bg-[#064E3B]/25 -mx-2 px-2 rounded-xl' : ''
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`w-6 h-6 rounded-full text-xs font-bold tabular-nums flex items-center justify-center shrink-0 ${
-                          idx === 0
-                            ? 'bg-[#FEF3C7] text-[#B45309]'
-                            : idx === 1
-                              ? 'bg-[#E5E7EB] text-[#374151]'
-                              : idx === 2
-                                ? 'bg-[#FFEDD5] text-[#C2410C]'
-                                : 'bg-[#F3F4F6] dark:bg-[#0F172A] text-[#6B7280] dark:text-[#94A3B8]'
-                        }`}
-                      >
-                        {idx + 1}
-                      </span>
-                      <MemberAvatar
-                        name={entry.profile.display_name}
-                        avatarUrl={entry.profile.avatar_url}
-                        size="md"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-[#111827] dark:text-[#F8FAFC] truncate">
+                      #{idx + 1}
+                    </span>
+                    <MemberAvatar
+                      name={entry.profile.display_name}
+                      avatarUrl={entry.profile.avatar_url}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-bold">
                           {entry.profile.display_name}
-                          {isMe && <span className="text-xs text-[#059669] ml-1">(Bạn)</span>}
-                        </p>
-                        <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8] tabular-nums">
-                          {entry.count} lần
-                        </p>
+                        </span>
+                        {isMe && (
+                          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500">
+                            Bạn
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-400 tabular-nums">
+                        {entry.count} việc đã hoàn thành tuần này
                       </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
-                      {entry.bonusVnd > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-md bg-[#FFFBEB] dark:bg-[#451A03] text-[#B45309] dark:text-[#FCD34D] text-[11px] font-bold">
-                          +{formatCompactK(entry.bonusVnd)}
-                        </span>
-                      )}
-                      <span className="text-sm font-bold text-[#059669] dark:text-[#34D399]">
-                        {entry.points > 0
-                          ? `${entry.points} điểm`
-                          : entry.bonusVnd > 0
-                            ? `+${entry.bonusVnd.toLocaleString('vi-VN')}đ`
-                            : `${entry.count} lần`}
-                      </span>
-                    </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      )}
 
-      {/* 3. Visual Contribution Donut & Frequency */}
-      {featureFlags.analytics && (
-        <section className="bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl p-4 space-y-4">
-          <div className="flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-[#059669]" />
-            <h2 className="text-sm font-bold text-[#111827] dark:text-[#F8FAFC]">Đóng góp</h2>
-          </div>
+                  <div className="text-right">
+                    <span className="text-lg font-extrabold text-emerald-500 tabular-nums">
+                      {entry.points}
+                    </span>
+                    <span className="ml-1 text-[11px] text-slate-400">điểm</span>
+                  </div>
+                </div>
 
-          {donutSegments.length === 0 ? (
-            <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] py-2">Trống</p>
-          ) : (
-            <div className="flex items-center gap-4">
-              <div className="relative w-24 h-24 shrink-0">
-                <svg viewBox="0 0 110 110" className="w-full h-full -rotate-90">
-                  <circle
-                    cx="55"
-                    cy="55"
-                    r="44"
-                    fill="none"
-                    stroke="currentColor"
-                    className="text-[#F3F4F6] dark:text-[#0F172A]"
-                    strokeWidth="14"
+                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-500"
+                    style={{ width: `${Math.max(entry.points > 0 ? 6 : 0, pct)}%` }}
                   />
-                  {donutSegments.map((seg) => (
-                    <circle
-                      key={seg.id}
-                      cx="55"
-                      cy="55"
-                      r="44"
-                      fill="none"
-                      stroke={seg.color}
-                      strokeWidth="14"
-                      strokeDasharray={seg.dashArray}
-                      strokeDashoffset={seg.dashOffset}
-                    />
-                  ))}
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="text-base font-bold text-[#111827] dark:text-[#F8FAFC] tabular-nums leading-none">
-                    {totalLogs}
-                  </span>
-                  <span className="text-[10px] text-[#6B7280] dark:text-[#94A3B8] mt-0.5">
-                    Lượt
-                  </span>
                 </div>
               </div>
+            );
+          })}
+        </div>
+      </section>
 
-              <div className="flex-1 min-w-0 space-y-1.5">
-                {donutSegments.map((seg) => (
-                  <div key={seg.id} className="flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: seg.color }}
-                      />
-                      <span className="truncate text-[#374151] dark:text-[#CBD5E1] font-medium">
-                        {seg.name}
-                      </span>
-                    </div>
-                    <span className="tabular-nums text-[#6B7280] dark:text-[#94A3B8] shrink-0">
-                      {seg.count} ({seg.percent}%)
-                    </span>
-                  </div>
-                ))}
+      {/* TOP CHORES COMPLETED THIS WEEK */}
+      {topChores.length > 0 && (
+        <section className="glass-card p-5 sm:p-7">
+          <div className="mb-4 flex items-center gap-2">
+            <Flame className="h-4 w-4 text-amber-500" />
+            <h3 className="text-sm font-bold">Việc được làm nhiều nhất tuần này</h3>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            {topChores.map((c) => (
+              <div
+                key={c.title}
+                className="glass-card-inner flex items-center justify-between px-4 py-3 text-xs"
+              >
+                <span className="font-semibold truncate">{c.title}</span>
+                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-bold text-emerald-500 tabular-nums shrink-0">
+                  {c.count} lượt
+                </span>
               </div>
-            </div>
-          )}
-
-          {choreStats.length > 0 && (
-            <div className="pt-3 border-t border-[#F3F4F6] dark:border-[#334155] space-y-2.5">
-              <p className="text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8] uppercase tracking-wide">
-                Theo việc
-              </p>
-              {choreStats.map((c) => (
-                <div key={c.title} className="space-y-1">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-[#111827] dark:text-[#F8FAFC]">{c.title}</span>
-                    <span className="tabular-nums text-[#6B7280] dark:text-[#94A3B8]">
-                      {c.count}
-                    </span>
-                  </div>
-                  <div className="h-1.5 rounded-full bg-[#F3F4F6] dark:bg-[#0F172A] overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[#059669]"
-                      style={{ width: `${Math.round((c.count / maxChoreCount) * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 4. Penalty Tracker */}
-      {featureFlags.penalty_fund && (
-        <section className="bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Coins className="w-4 h-4 text-[#D97706]" />
-              <h2 className="text-sm font-bold text-[#111827] dark:text-[#F8FAFC]">Quỹ phạt</h2>
-            </div>
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => setPenaltyFormOpen((o) => !o)}
-                className="h-8 px-2.5 rounded-lg bg-[#FEF3C7] dark:bg-[#451A03] text-[#B45309] dark:text-[#FCD34D] text-xs font-semibold inline-flex items-center gap-1"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Ghi phạt
-              </button>
-            )}
+            ))}
           </div>
-
-          <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
-            <div className="rounded-xl bg-[#FEF3C7]/60 dark:bg-[#451A03]/40 px-3 py-2 flex items-center justify-between">
-              <span className="text-[#B45309] dark:text-[#FCD34D]">Chưa đóng</span>
-              <span className="font-bold text-[#92400E] dark:text-[#FDE68A]">
-                {fundSummary.unpaid.toLocaleString('vi-VN')}đ
-              </span>
-            </div>
-            <div className="rounded-xl bg-[#ECFDF5]/60 dark:bg-[#064E3B]/40 px-3 py-2 flex items-center justify-between">
-              <span className="text-[#059669] dark:text-[#34D399]">Đã thu</span>
-              <span className="font-bold text-[#047857] dark:text-[#6EE7B7]">
-                {fundSummary.paid.toLocaleString('vi-VN')}đ
-              </span>
-            </div>
-          </div>
-
-          {missedDuties.length > 0 && (
-            <div className="rounded-xl bg-[#FFFBEB] dark:bg-[#451A03]/30 px-3 py-2 flex items-center gap-2 text-xs text-[#92400E] dark:text-[#FDE68A]">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">
-                Chưa xong: {missedDuties.map((d) => d.title).join(', ')}
-              </span>
-            </div>
-          )}
-
-          {isAdmin && penaltyFormOpen && (
-            <form
-              onSubmit={handleAddPenalty}
-              className="rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-[#F8F9FA] dark:bg-[#0F172A] p-3 space-y-2"
-            >
-              <select
-                value={penProfileId}
-                onChange={(e) => setPenProfileId(e.target.value)}
-                required
-                className="w-full h-11 px-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-white dark:bg-[#1E293B] text-sm"
-              >
-                <option value="">Thành viên...</option>
-                {(nonAdminMembers.length > 0 ? nonAdminMembers : members).map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.display_name}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={penChoreId}
-                onChange={(e) => {
-                  const cid = e.target.value;
-                  setPenChoreId(cid);
-                  const found = chores.find((c) => c.id === cid);
-                  if (found) {
-                    setPenAmount(String(found.penalty_amount || 20000));
-                    if (!penReason) setPenReason(found.title);
-                  }
-                }}
-                className="w-full h-11 px-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-white dark:bg-[#1E293B] text-sm"
-              >
-                <option value="">Đầu việc (tuỳ chọn)</option>
-                {chores.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.title}
-                  </option>
-                ))}
-              </select>
-
-              <input
-                type="number"
-                min={1000}
-                step={1000}
-                value={penAmount}
-                onChange={(e) => setPenAmount(e.target.value)}
-                placeholder="Số tiền (VNĐ)"
-                className="w-full h-11 px-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-white dark:bg-[#1E293B] text-sm tabular-nums"
-              />
-
-              <input
-                type="text"
-                value={penReason}
-                onChange={(e) => setPenReason(e.target.value)}
-                placeholder="Lý do"
-                required
-                className="w-full h-11 px-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-white dark:bg-[#1E293B] text-sm"
-              />
-
-              <button
-                type="submit"
-                disabled={submittingPenalty}
-                className="w-full h-11 rounded-xl bg-[#D97706] text-white font-semibold text-sm"
-              >
-                {submittingPenalty ? 'Đang lưu...' : 'Lưu'}
-              </button>
-            </form>
-          )}
-
-          {penalties.length > 0 && (
-            <div className="divide-y divide-[#F3F4F6] dark:divide-[#334155]">
-              {penalties.map((p) => (
-                <div key={p.id} className="py-2.5 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#111827] dark:text-[#F8FAFC] truncate">
-                      {p.member_name} •{' '}
-                      <span className="tabular-nums text-[#D97706]">
-                        {p.amount.toLocaleString('vi-VN')}đ
-                      </span>
-                    </p>
-                    <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] truncate tabular-nums">
-                      {p.reason} • {formatIsoToVn(p.created_at).slice(0, 10)}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {isAdmin ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => togglePenaltyPaid(p)}
-                          className={`h-8 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1 ${
-                            p.status === 'paid'
-                              ? 'bg-[#ECFDF5] dark:bg-[#064E3B] text-[#059669] dark:text-[#34D399]'
-                              : 'bg-[#FEF3C7] dark:bg-[#451A03] text-[#B45309] dark:text-[#FCD34D]'
-                          }`}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {p.status === 'paid' ? 'Đã đóng' : 'Thu'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deletePenalty(p.id)}
-                          aria-label="Xóa"
-                          className="w-8 h-8 rounded-lg text-[#6B7280] hover:text-[#DC2626] flex items-center justify-center"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </>
-                    ) : (
-                      <span
-                        className={`px-2 py-0.5 rounded-lg text-xs font-semibold ${
-                          p.status === 'paid'
-                            ? 'bg-[#ECFDF5] dark:bg-[#064E3B] text-[#059669] dark:text-[#34D399]'
-                            : 'bg-[#FEF3C7] dark:bg-[#451A03] text-[#B45309] dark:text-[#FCD34D]'
-                        }`}
-                      >
-                        {p.status === 'paid' ? 'Đã đóng' : 'Chưa đóng'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </section>
       )}
     </div>

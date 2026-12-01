@@ -773,6 +773,7 @@ export function HouseholdApp({
             {tab === 'admin' && isAdmin && (
               <AdminPanel
                 chores={data.chores}
+                activeSessions={data.activeSessions}
                 logs={data.logs}
                 members={data.members}
                 assignedChores={data.assignedChores}

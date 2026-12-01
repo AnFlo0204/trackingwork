@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Lock, Search } from 'lucide-react';
+import { BookOpen, ChevronDown, ChevronUp, Lock, Search, ShieldCheck } from 'lucide-react';
 import type { AuditLogItem } from '@/lib/types';
 import { formatIsoToVn } from '@/lib/time';
 
@@ -12,150 +12,143 @@ interface AuditLogViewProps {
 
 const ACTION_FILTERS = [
   { key: 'ALL', label: 'Tất cả' },
-  { key: 'PHOTO', label: 'Ảnh' },
-  { key: 'FUND', label: 'Quỹ' },
-  { key: 'CHORE', label: 'Việc' },
+  { key: 'CHORE', label: 'Việc nhà' },
+  { key: 'FUND', label: 'Quỹ & Thưởng' },
+  { key: 'PHOTO', label: 'Duyệt ảnh' },
   { key: 'SECURITY', label: 'Bảo mật' },
 ] as const;
 
 type FilterGroup = (typeof ACTION_FILTERS)[number]['key'];
 
-function compactTime(iso: string): string {
-  const full = formatIsoToVn(iso);
-  const parts = full.split(' ');
-  if (parts.length >= 2) {
-    return `${parts[1].slice(0, 5)} ${parts[0].slice(0, 5)}`;
-  }
-  return full;
-}
-
-function formatStructuredTag(item: AuditLogItem): { tag: string; tone: string } {
+function readableActionMeta(item: AuditLogItem): {
+  label: string;
+  sentence: string;
+  tone: string;
+} {
   switch (item.action_type) {
-    case 'AWARD_BONUS': {
-      const m = item.target_summary.match(/\+([\d.,]+)đ/);
-      const num = m ? Number(m[1].replace(/\D/g, '')) : 0;
-      const short = num >= 1000 && num % 1000 === 0 ? `${num / 1000}k` : num > 0 ? `${num}đ` : '';
+    case 'AWARD_BONUS':
       return {
-        tag: short ? `[Thưởng +${short}]` : '[Thưởng]',
-        tone: 'text-[#059669] dark:text-[#34D399] bg-[#ECFDF5] dark:bg-[#064E3B]',
+        label: 'Thưởng nóng',
+        sentence: `${item.actor_name} đã thưởng cho thành viên: ${item.target_summary}`,
+        tone: 'bg-emerald-500/15 text-emerald-500',
       };
-    }
     case 'REJECT_PROOF':
     case 'DELETE_PHOTO':
       return {
-        tag: '[Xóa ảnh]',
-        tone: 'text-[#DC2626] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]',
+        label: 'Từ chối / Xóa ảnh',
+        sentence: `${item.actor_name} đã xóa hoặc từ chối ảnh xác thực: ${item.target_summary}`,
+        tone: 'bg-rose-500/15 text-rose-500',
       };
     case 'REWORK_HALF_PENALTY':
       return {
-        tag: '[Phạt 50%]',
-        tone: 'text-[#D97706] dark:text-[#FCD34D] bg-[#FFFBEB] dark:bg-[#451A03]',
+        label: 'Yêu cầu làm lại',
+        sentence: `${item.actor_name} yêu cầu làm lại (phạt 50%): ${item.target_summary}`,
+        tone: 'bg-amber-500/15 text-amber-500',
       };
     case 'ADJUST_FUND':
     case 'CLOSE_WEEK':
     case 'RESET_PARTY_FUND':
       return {
-        tag: '[Quỹ tuần]',
-        tone: 'text-[#059669] dark:text-[#34D399] bg-[#ECFDF5] dark:bg-[#064E3B]',
+        label: 'Quỹ tuần',
+        sentence: `${item.actor_name} cập nhật quỹ nhà: ${item.target_summary}`,
+        tone: 'bg-emerald-500/15 text-emerald-500',
       };
     case 'UPDATE_CHORE_POINTS':
       return {
-        tag: '[Sửa điểm]',
-        tone: 'text-[#059669] dark:text-[#34D399] bg-[#ECFDF5] dark:bg-[#064E3B]',
+        label: 'Sửa điểm việc',
+        sentence: `${item.actor_name} điều chỉnh điểm/thưởng việc nhà: ${item.target_summary}`,
+        tone: 'bg-cyan-500/15 text-cyan-500',
       };
     case 'UPDATE_AVATAR':
       return {
-        tag: '[Avatar]',
-        tone: 'text-[#7C3AED] dark:text-[#C4B5FD] bg-[#F5F3FF] dark:bg-[#4C1D95]/40',
+        label: 'Đổi ảnh đại diện',
+        sentence: `${item.actor_name} cập nhật ảnh đại diện: ${item.target_summary}`,
+        tone: 'bg-violet-500/15 text-violet-400',
       };
     case 'DELETE_CHORE':
     case 'EDIT_CHORE':
       return {
-        tag: '[Việc nhà]',
-        tone: 'text-[#2563EB] dark:text-[#93C5FD] bg-[#EFF6FF] dark:bg-[#1E3A8A]/40',
+        label: 'Cập nhật việc nhà',
+        sentence: `${item.actor_name} chỉnh sửa danh mục việc: ${item.target_summary}`,
+        tone: 'bg-sky-500/15 text-sky-500',
       };
     case 'CHANGE_ROLE':
       return {
-        tag: '[Đổi quyền]',
-        tone: 'text-[#7C3AED] dark:text-[#C4B5FD] bg-[#F5F3FF] dark:bg-[#4C1D95]/40',
+        label: 'Phân quyền',
+        sentence: `${item.actor_name} thay đổi quyền thành viên: ${item.target_summary}`,
+        tone: 'bg-violet-500/15 text-violet-400',
       };
     case 'DEVTOOLS_TAMPER_ATTEMPT':
     case 'HMAC_SPOOF_ATTEMPT':
     case 'BINARY_TAMPER_ATTEMPT':
     case 'AUTH_BRUTE_FORCE_LOCK':
       return {
-        tag: '[Bảo mật]',
-        tone: 'text-[#B91C1C] dark:text-[#FCA5A5] bg-[#FEF2F2] dark:bg-[#450A0A]',
-      };
-    case 'MANUAL_CLEANUP':
-      return {
-        tag: '[Dọn dẹp]',
-        tone: 'text-[#374151] dark:text-[#CBD5E1] bg-[#F3F4F6] dark:bg-[#0F172A]',
+        label: 'Cảnh báo bảo mật',
+        sentence: `Hệ thống chặn thao tác bất thường liên quan đến ${item.actor_name}: ${item.target_summary}`,
+        tone: 'bg-rose-500/15 text-rose-500',
       };
     default:
       return {
-        tag: '[Cài đặt]',
-        tone: 'text-[#374151] dark:text-[#CBD5E1] bg-[#F3F4F6] dark:bg-[#0F172A]',
+        label: 'Hoạt động hệ thống',
+        sentence: `${item.actor_name} • ${item.target_summary}`,
+        tone: 'bg-slate-500/15 text-slate-400',
       };
   }
 }
 
+function matchesGroup(actionType: string, group: FilterGroup): boolean {
+  if (group === 'ALL') return true;
+  if (group === 'PHOTO') {
+    return (
+      actionType === 'DELETE_PHOTO' ||
+      actionType === 'REJECT_PROOF' ||
+      actionType === 'REWORK_HALF_PENALTY' ||
+      actionType === 'MANUAL_CLEANUP'
+    );
+  }
+  if (group === 'FUND') {
+    return (
+      actionType === 'AWARD_BONUS' ||
+      actionType === 'ADJUST_FUND' ||
+      actionType === 'CLOSE_WEEK' ||
+      actionType === 'RESET_PARTY_FUND'
+    );
+  }
+  if (group === 'CHORE') {
+    return (
+      actionType === 'DELETE_CHORE' ||
+      actionType === 'EDIT_CHORE' ||
+      actionType === 'UPDATE_CHORE_POINTS' ||
+      actionType === 'CHANGE_ROLE' ||
+      actionType === 'UPDATE_AVATAR'
+    );
+  }
+  return (
+    actionType === 'DEVTOOLS_TAMPER_ATTEMPT' ||
+    actionType === 'HMAC_SPOOF_ATTEMPT' ||
+    actionType === 'BINARY_TAMPER_ATTEMPT' ||
+    actionType === 'AUTH_BRUTE_FORCE_LOCK'
+  );
+}
+
 export function AuditLogView({ initialItems, initialNextCursor }: AuditLogViewProps) {
-  const [extraItems, setExtraItems] = useState<AuditLogItem[]>([]);
+  const [items, setItems] = useState<AuditLogItem[]>(initialItems);
   const [nextCursor, setNextCursor] = useState<string | null>(initialNextCursor);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [filterGroup, setFilterGroup] = useState<FilterGroup>('ALL');
   const [query, setQuery] = useState('');
-  const [group, setGroup] = useState<FilterGroup>('ALL');
+  const [detailedMode, setDetailedMode] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   useEffect(() => {
-    setExtraItems([]);
+    setItems(initialItems);
     setNextCursor(initialNextCursor);
   }, [initialItems, initialNextCursor]);
 
-  const allItems = useMemo(() => {
-    const seen = new Set<string>();
-    const merged: AuditLogItem[] = [];
-    for (const item of [...initialItems, ...extraItems]) {
-      if (!seen.has(item.id)) {
-        seen.add(item.id);
-        merged.push(item);
-      }
-    }
-    return merged;
-  }, [initialItems, extraItems]);
-
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return allItems.filter((item) => {
-      if (
-        group === 'PHOTO' &&
-        !['REJECT_PROOF', 'DELETE_PHOTO', 'REWORK_HALF_PENALTY'].includes(item.action_type)
-      ) {
-        return false;
-      }
-      if (
-        group === 'FUND' &&
-        !['ADJUST_FUND', 'CLOSE_WEEK', 'RESET_PARTY_FUND', 'AWARD_BONUS'].includes(item.action_type)
-      ) {
-        return false;
-      }
-      if (
-        group === 'CHORE' &&
-        !['DELETE_CHORE', 'EDIT_CHORE', 'UPDATE_CHORE_POINTS'].includes(item.action_type)
-      ) {
-        return false;
-      }
-      if (
-        group === 'SECURITY' &&
-        ![
-          'DEVTOOLS_TAMPER_ATTEMPT',
-          'HMAC_SPOOF_ATTEMPT',
-          'BINARY_TAMPER_ATTEMPT',
-          'AUTH_BRUTE_FORCE_LOCK',
-        ].includes(item.action_type)
-      ) {
-        return false;
-      }
+    return items.filter((item) => {
+      if (!matchesGroup(item.action_type, filterGroup)) return false;
       if (!q) return true;
       return (
         item.actor_name.toLowerCase().includes(q) ||
@@ -163,106 +156,198 @@ export function AuditLogView({ initialItems, initialNextCursor }: AuditLogViewPr
         item.action_type.toLowerCase().includes(q)
       );
     });
-  }, [allItems, group, query]);
+  }, [items, filterGroup, query]);
 
-  async function loadMore() {
+  const handleLoadMore = async () => {
     if (!nextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
-      const res = await fetch(
-        `/api/audit-logs?cursor=${encodeURIComponent(nextCursor)}&limit=20`,
-        { cache: 'no-store' },
-      );
-      if (res.ok) {
-        const json = await res.json();
-        setExtraItems((prev) => [...prev, ...(json.items || [])]);
-        setNextCursor(json.nextCursor ?? null);
+      const res = await fetch(`/api/audit-logs?cursor=${encodeURIComponent(nextCursor)}`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        items?: AuditLogItem[];
+        nextCursor?: string | null;
+      };
+      if (Array.isArray(json.items)) {
+        setItems((prev) => {
+          const seen = new Set(prev.map((p) => p.id));
+          const merged = [...prev];
+          for (const it of json.items!) {
+            if (!seen.has(it.id)) merged.push(it);
+          }
+          return merged;
+        });
       }
+      setNextCursor(json.nextCursor ?? null);
     } finally {
       setLoadingMore(false);
     }
-  }
+  };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-col md:flex-row md:items-center gap-2">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#9CA3AF] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm..."
-            className="w-full h-10 pl-9 pr-3 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-white dark:bg-[#1E293B] text-sm"
-          />
-        </div>
-
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <span className="inline-flex items-center gap-1 px-2.5 h-9 rounded-lg bg-[#ECFDF5] dark:bg-[#064E3B] text-[#059669] dark:text-[#34D399] text-[11px] font-semibold shrink-0">
-            <Lock className="w-3 h-3" />
-            Bất biến
-          </span>
-          {ACTION_FILTERS.map((f) => (
-            <button
-              key={f.key}
-              type="button"
-              onClick={() => setGroup(f.key)}
-              className={`h-9 px-3 rounded-lg text-xs font-medium whitespace-nowrap transition ${
-                group === f.key
-                  ? 'bg-[#111827] dark:bg-[#F8FAFC] text-white dark:text-[#0F172A]'
-                  : 'bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] text-[#6B7280] dark:text-[#94A3B8]'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {filtered.length === 0 ? (
-        <div className="bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl p-6 text-center text-xs text-[#6B7280] dark:text-[#94A3B8]">
-          Trống
-        </div>
-      ) : (
-        <div className="space-y-3">
-          <div className="bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl divide-y divide-[#F3F4F6] dark:divide-[#334155]">
-            {filtered.map((item) => {
-              const { tag, tone } = formatStructuredTag(item);
-              return (
-                <div key={item.id} className="px-4 py-3 space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className={`px-1.5 py-0.5 rounded font-bold text-[10px] shrink-0 ${tone}`}>
-                        {tag}
-                      </span>
-                      <span className="font-bold text-[#111827] dark:text-[#F8FAFC] truncate">
-                        {item.actor_name}
-                      </span>
-                    </div>
-                    <span className="text-[11px] text-[#9CA3AF] dark:text-[#64748B] tabular-nums shrink-0">
-                      {compactTime(item.created_at)}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#4B5563] dark:text-[#CBD5E1] truncate">
-                    → {item.target_summary}
-                  </p>
-                </div>
-              );
-            })}
+    <div className="space-y-5">
+      {/* HEADER + READABILITY TOGGLE */}
+      <section className="glass-card p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-emerald-500">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Nhật ký Minh bạch
+            </span>
+            <h2 className="mt-1 text-xl font-extrabold tracking-tight">
+              Mọi thay đổi đều được ghi nhận rõ ràng
+            </h2>
           </div>
 
-          {nextCursor && (
+          {/* Small toggle button for clearer/detailed reading */}
+          <button
+            type="button"
+            onClick={() => setDetailedMode((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition active:scale-95 ${
+              detailedMode ? 'btn-luminous' : 'glass-pill hover:scale-[1.02]'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            {detailedMode ? 'Thu gọn' : 'Đọc rõ ràng hơn'}
+          </button>
+        </div>
+
+        {/* Filter Pills + Search */}
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="glass-pill inline-flex items-center gap-0.5 rounded-full p-1 overflow-x-auto no-scrollbar">
+            {ACTION_FILTERS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                onClick={() => setFilterGroup(f.key)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap transition ${
+                  filterGroup === f.key
+                    ? 'btn-luminous'
+                    : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative sm:w-56">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Tìm người hoặc nội dung..."
+              className="glass-pill h-9 w-full rounded-full pl-9 pr-3.5 text-xs outline-none focus:border-emerald-400"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* READABLE AUDIT TIMELINE */}
+      <section className="space-y-3">
+        {filtered.length === 0 ? (
+          <div className="glass-card p-10 text-center text-xs text-slate-400">
+            <Lock className="mx-auto mb-2 h-5 w-5 opacity-60" />
+            Chưa có bản ghi minh bạch nào phù hợp.
+          </div>
+        ) : (
+          filtered.map((item) => {
+            const meta = readableActionMeta(item);
+            const fullTime = formatIsoToVn(item.created_at);
+            const [datePart, timePart] = fullTime.split(' ');
+            const isOpen = detailedMode || expandedId === item.id;
+
+            return (
+              <div
+                key={item.id}
+                className={`glass-card transition ${detailedMode ? 'p-5' : 'p-4'}`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${meta.tone}`}
+                      >
+                        {meta.label}
+                      </span>
+                      <span className="text-xs font-bold">{item.actor_name}</span>
+                      <span className="text-[11px] text-slate-400 tabular-nums">
+                        • {timePart ? timePart.slice(0, 5) : ''} {datePart ? datePart.slice(0, 5) : ''}
+                      </span>
+                    </div>
+
+                    <p
+                      className={`leading-relaxed ${
+                        detailedMode
+                          ? 'text-sm font-medium text-slate-900 dark:text-white'
+                          : 'text-xs text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {detailedMode ? meta.sentence : item.target_summary}
+                    </p>
+                  </div>
+
+                  {!detailedMode && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId((prev) => (prev === item.id ? null : item.id))}
+                      aria-label="Xem rõ hơn"
+                      className="glass-pill flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-slate-400 hover:text-emerald-500"
+                    >
+                      {isOpen ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {isOpen && (
+                  <div className="glass-card-inner mt-3 grid grid-cols-1 gap-2 p-3 text-xs sm:grid-cols-3">
+                    <div>
+                      <span className="text-[10px] uppercase tracking-wider text-slate-400">
+                        Thời gian chuẩn (VN)
+                      </span>
+                      <div className="mt-0.5 font-semibold tabular-nums">{fullTime}</div>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase tracking-wider text-slate-400">
+                        Người thực hiện
+                      </span>
+                      <div className="mt-0.5 font-semibold">{item.actor_name}</div>
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase tracking-wider text-slate-400">
+                        Mã sự kiện
+                      </span>
+                      <div className="mt-0.5 font-mono text-[11px] text-emerald-500">
+                        {item.action_type}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+
+        {nextCursor && (
+          <div className="pt-2 text-center">
             <button
               type="button"
+              onClick={() => void handleLoadMore()}
               disabled={loadingMore}
-              onClick={loadMore}
-              className="w-full md:w-auto md:px-5 h-10 rounded-xl border border-[#E5E7EB] dark:border-[#334155] bg-white dark:bg-[#1E293B] text-xs font-semibold"
+              className="glass-pill rounded-full px-5 py-2.5 text-xs font-semibold transition hover:scale-[1.02] disabled:opacity-50"
             >
-              {loadingMore ? 'Đang tải...' : 'Tải thêm'}
+              {loadingMore ? 'Đang tải thêm...' : 'Xem thêm nhật ký cũ hơn'}
             </button>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

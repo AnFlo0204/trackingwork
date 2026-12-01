@@ -94,6 +94,45 @@ const DEFAULT_QUICK_MEALS: FrequentMealItem[] = [
   { title: 'Cà phê sữa đá', calories: 160, protein_g: 3, carbs_g: 24, fat_g: 5, count: 0 },
 ];
 
+const WORKOUT_PRAISE_MESSAGES = [
+  '🎉 Bạn đã cố gắng rồi, giữ vững phong độ nhé!',
+  '🔥 Tuyệt vời! Cơ thể bạn sẽ cảm ơn buổi tập hôm nay!',
+  '💪 Quá đỉnh! Mỗi phút vận động đều đưa bạn gần mục tiêu hơn!',
+  '✨ Xuất sắc! Duy trì năng lượng tích cực này nhé!',
+];
+
+interface WorkoutSuggestion {
+  title: string;
+  duration_minutes: number;
+  intensity: 'Nhẹ' | 'Vừa' | 'Mạnh';
+  estimated_calories: number;
+  reason: string;
+}
+
+const DEFAULT_WORKOUT_SUGGESTIONS: WorkoutSuggestion[] = [
+  {
+    title: 'Chạy bộ 15p',
+    duration_minutes: 15,
+    intensity: 'Vừa',
+    estimated_calories: 140,
+    reason: 'Đốt calo nhanh & tăng sức bền',
+  },
+  {
+    title: 'Cardio 15p',
+    duration_minutes: 15,
+    intensity: 'Vừa',
+    estimated_calories: 130,
+    reason: 'Gọn nhẹ, dễ tập ngay tại nhà',
+  },
+  {
+    title: 'Đi bộ nhanh 20p',
+    duration_minutes: 20,
+    intensity: 'Nhẹ',
+    estimated_calories: 95,
+    reason: 'Nhẹ nhàng, hỗ trợ tiêu hóa tốt',
+  },
+];
+
 const QUICK_BURN_PRESETS = [
   { title: 'Đi bộ 30p', calories: 130 },
   { title: 'Chạy bộ 30p', calories: 280 },
@@ -202,17 +241,50 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
     fat_g: number;
   } | null>(null);
 
-  // Body profile settings fields
-  const [heightCm, setHeightCm] = useState('168');
-  const [curWeight, setCurWeight] = useState('65');
-  const [targetWeight, setTargetWeight] = useState('60');
-  const [age, setAge] = useState('26');
+  // Body profile settings fields (empty by default so new users fill their own goals)
+  const [heightCm, setHeightCm] = useState('');
+  const [curWeight, setCurWeight] = useState('');
+  const [targetWeight, setTargetWeight] = useState('');
+  const [age, setAge] = useState('');
   const [gender, setGender] = useState<HealthGender>('male');
   const [activityLevel, setActivityLevel] = useState<ActivityLevel>('light');
   const [customGoal, setCustomGoal] = useState('');
   const [rolloverEnabled, setRolloverEnabled] = useState(true);
   const [savingBody, setSavingBody] = useState(false);
   const [wiping, setWiping] = useState(false);
+
+  // AI Food Name -> Calorie state
+  const [estimatingFood, setEstimatingFood] = useState(false);
+  const [foodAiNote, setFoodAiNote] = useState<string | null>(null);
+
+  // AI Exercise Calculator ("Tính calo vận động") modal state
+  const [exerciseModalOpen, setExerciseModalOpen] = useState(false);
+  const [sportName, setSportName] = useState('');
+  const [sportDuration, setSportDuration] = useState('30');
+  const [sportIntensity, setSportIntensity] = useState<'light' | 'moderate' | 'vigorous'>('moderate');
+  const [estimatingExercise, setEstimatingExercise] = useState(false);
+  const [exerciseAiResult, setExerciseAiResult] = useState<{
+    title: string;
+    calories: number;
+    bmi: number;
+    note: string;
+  } | null>(null);
+
+  // AI Workout Suggestions state
+  const [workoutSuggestions, setWorkoutSuggestions] = useState<WorkoutSuggestion[]>(
+    DEFAULT_WORKOUT_SUGGESTIONS,
+  );
+  const [workoutSummary, setWorkoutSummary] = useState<string | null>(null);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+
+  const showWorkoutPraise = useCallback(
+    (kcal: number, title: string) => {
+      const msg =
+        WORKOUT_PRAISE_MESSAGES[Math.floor(Math.random() * WORKOUT_PRAISE_MESSAGES.length)];
+      showToast('ok', `${msg} (+${kcal} kcal • ${title})`);
+    },
+    [showToast],
+  );
 
   useEffect(() => {
     const p = data?.profile;
@@ -294,15 +366,148 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
   }, [data?.frequentMeals]);
 
   const bodyPreview = useMemo(() => {
-    const h = Number(heightCm) || 168;
-    const w = Number(curWeight) || 65;
-    const tw = Number(targetWeight) || 60;
-    const a = Number(age) || 26;
+    const h = Number(heightCm);
+    const w = Number(curWeight);
+    const tw = Number(targetWeight);
+    const a = Number(age);
+    if (!h || !w || !a) return null;
     const bmr = computeBmrMifflin(w, h, a, gender);
     const tdee = computeTdee(w, h, a, gender, activityLevel);
-    const suggested = computeSuggestedCalorieGoal(tdee, w, tw);
+    const suggested = computeSuggestedCalorieGoal(tdee, w, tw || w);
     return { bmr, tdee, suggested };
   }, [heightCm, curWeight, targetWeight, age, gender, activityLevel]);
+
+  const handleEstimateFoodByName = async () => {
+    const clean = manualTitle.trim();
+    if (!clean) {
+      showToast('err', 'Hãy nhập tên món ăn trước để AI tính calo.');
+      return;
+    }
+    setEstimatingFood(true);
+    setFoodAiNote(null);
+    try {
+      const res = await signedFetch('/api/health/estimate-food', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dish_name: clean }),
+      });
+      const json = (await res.json()) as {
+        dish_name?: string;
+        calories?: number;
+        protein_g?: number;
+        carbs_g?: number;
+        fat_g?: number;
+        note?: string;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(json.error || 'AI không tính được calo món này.');
+      if (json.dish_name) setManualTitle(json.dish_name);
+      setManualKcal(String(json.calories ?? 0));
+      setManualP(String(json.protein_g ?? 0));
+      setManualC(String(json.carbs_g ?? 0));
+      setManualF(String(json.fat_g ?? 0));
+      setFoodAiNote(
+        json.note || 'Lưu ý: Số calo từ AI chỉ mang tính tham khảo, có thể có sai sót.',
+      );
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi tính calo AI.');
+    } finally {
+      setEstimatingFood(false);
+    }
+  };
+
+  const handleEstimateExerciseByAi = async () => {
+    const sport = sportName.trim();
+    const mins = Math.round(Number(sportDuration) || 0);
+    if (!sport) {
+      showToast('err', 'Vui lòng nhập môn thể thao hoặc bài tập.');
+      return;
+    }
+    if (mins <= 0 || mins > 600) {
+      showToast('err', 'Thời gian tập phải từ 1 đến 600 phút.');
+      return;
+    }
+    setEstimatingExercise(true);
+    setExerciseAiResult(null);
+    try {
+      const res = await signedFetch('/api/health/estimate-exercise', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sport,
+          duration_minutes: mins,
+          intensity: sportIntensity,
+        }),
+      });
+      const json = (await res.json()) as {
+        title?: string;
+        calories?: number;
+        bmi?: number;
+        note?: string;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(json.error || 'AI không tính được calo vận động.');
+      setExerciseAiResult({
+        title: json.title || `${sport} ${mins}p`,
+        calories: Number(json.calories || 0),
+        bmi: Number(json.bmi || 0),
+        note: json.note || '',
+      });
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi tính calo vận động.');
+    } finally {
+      setEstimatingExercise(false);
+    }
+  };
+
+  const handleSaveAiExercise = async () => {
+    if (!exerciseAiResult) return;
+    setBusyAction('save-ai-ex');
+    try {
+      const res = await signedFetch('/api/health/logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'calorie',
+          type: 'burn',
+          title: exerciseAiResult.title,
+          calories: exerciseAiResult.calories,
+          logged_date: effectiveDate,
+        }),
+      });
+      if (!res.ok) throw new Error('Không thể lưu buổi tập.');
+      setExerciseModalOpen(false);
+      setSportName('');
+      setExerciseAiResult(null);
+      await mutate();
+      showWorkoutPraise(exerciseAiResult.calories, exerciseAiResult.title);
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi lưu buổi tập.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleFetchAiWorkoutSuggestions = async () => {
+    setLoadingSuggestions(true);
+    try {
+      const res = await fetch('/api/health/suggest-workout', { method: 'POST' });
+      const json = (await res.json()) as {
+        summary?: string;
+        suggestions?: WorkoutSuggestion[];
+        error?: string;
+      };
+      if (!res.ok) throw new Error(json.error || 'Không tạo được gợi ý vận động.');
+      if (json.summary) setWorkoutSummary(json.summary);
+      if (Array.isArray(json.suggestions) && json.suggestions.length > 0) {
+        setWorkoutSuggestions(json.suggestions);
+      }
+    } catch (err) {
+      showToast('err', err instanceof Error ? err.message : 'Lỗi gợi ý AI.');
+    } finally {
+      setLoadingSuggestions(false);
+    }
+  };
 
   // Handlers
   const handleShiftDate = (delta: number) => {
@@ -561,7 +766,11 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
         });
         const json = (await res.json()) as { error?: string };
         if (!res.ok) throw new Error(json.error || 'Không thể lưu nhật ký.');
-        showToast('ok', `Đã lưu ${manualTitle.trim()}`);
+        if (manualModal === 'burn') {
+          showWorkoutPraise(kcal, manualTitle.trim());
+        } else {
+          showToast('ok', `Đã lưu ${manualTitle.trim()}`);
+        }
       }
       setManualModal(null);
       setManualTitle('');
@@ -759,6 +968,161 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
           onAccept={handleAcceptConsent}
           onBackToChores={() => router.push('/')}
         />
+      </div>
+    );
+  }
+
+  // First-time Goal Setup right after Privacy Consent (no fake pre-filled defaults)
+  const needsOnboarding =
+    !data.profile?.height_cm ||
+    !data.profile?.current_weight_kg ||
+    !data.profile?.daily_calorie_goal;
+
+  if (needsOnboarding) {
+    return (
+      <div className={`min-h-screen ${canvasBg} flex items-center justify-center p-4 sm:p-6`}>
+        <form
+          onSubmit={handleSaveBodyProfile}
+          className="glass-card w-full max-w-lg p-6 sm:p-8 space-y-5"
+        >
+          <div>
+            <span className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold text-emerald-500">
+              <Sparkles className="h-3.5 w-3.5" />
+              Thiết lập mục tiêu ban đầu
+            </span>
+            <h1 className="mt-3 text-2xl font-extrabold tracking-tight">
+              Điền chỉ số &amp; mục tiêu của bạn
+            </h1>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Thông tin này chỉ lưu riêng cho tài khoản của bạn để tính BMI, calo ngày và lượng calo tiêu hao khi tập luyện.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-400">Chiều cao (cm) *</span>
+              <input
+                type="number"
+                required
+                min={100}
+                max={250}
+                value={heightCm}
+                onChange={(e) => setHeightCm(e.target.value)}
+                placeholder="VD: 168"
+                className="glass-card-inner mt-1 w-full px-3.5 py-2.5 text-sm tabular-nums focus:border-emerald-500 focus:outline-none"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-400">Tuổi *</span>
+              <input
+                type="number"
+                required
+                min={12}
+                max={110}
+                value={age}
+                onChange={(e) => setAge(e.target.value)}
+                placeholder="VD: 25"
+                className="glass-card-inner mt-1 w-full px-3.5 py-2.5 text-sm tabular-nums focus:border-emerald-500 focus:outline-none"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-400">Cân nặng hiện tại (kg) *</span>
+              <input
+                type="number"
+                step="0.1"
+                required
+                min={25}
+                max={250}
+                value={curWeight}
+                onChange={(e) => setCurWeight(e.target.value)}
+                placeholder="VD: 65.0"
+                className="glass-card-inner mt-1 w-full px-3.5 py-2.5 text-sm tabular-nums focus:border-emerald-500 focus:outline-none"
+              />
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-400">Cân nặng mục tiêu (kg) *</span>
+              <input
+                type="number"
+                step="0.1"
+                required
+                min={25}
+                max={250}
+                value={targetWeight}
+                onChange={(e) => setTargetWeight(e.target.value)}
+                placeholder="VD: 60.0"
+                className="glass-card-inner mt-1 w-full px-3.5 py-2.5 text-sm tabular-nums focus:border-emerald-500 focus:outline-none"
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs font-medium text-slate-400">Giới tính</span>
+              <select
+                value={gender}
+                onChange={(e) => setGender(e.target.value as HealthGender)}
+                className="glass-card-inner mt-1 w-full px-3.5 py-2.5 text-sm bg-transparent"
+              >
+                <option value="male" className="text-slate-900">Nam</option>
+                <option value="female" className="text-slate-900">Nữ</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-xs font-medium text-slate-400">Mức vận động</span>
+              <select
+                value={activityLevel}
+                onChange={(e) => setActivityLevel(e.target.value as ActivityLevel)}
+                className="glass-card-inner mt-1 w-full px-3.5 py-2.5 text-sm bg-transparent"
+              >
+                {ACTIVITY_LABELS.map((item) => (
+                  <option key={item.key} value={item.key} className="text-slate-900">
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {bodyPreview && (
+            <div className="glass-card-inner px-4 py-2.5 text-xs tabular-nums">
+              Gợi ý khoa học: BMR <strong>{bodyPreview.bmr}</strong> • TDEE{' '}
+              <strong>{bodyPreview.tdee}</strong> • Nên nạp{' '}
+              <strong className="text-emerald-500">{bodyPreview.suggested} kcal/ngày</strong>
+            </div>
+          )}
+
+          <label className="block">
+            <span className="text-xs font-medium text-slate-400">
+              Mục tiêu calo/ngày (để trống nếu dùng mức gợi ý)
+            </span>
+            <input
+              type="number"
+              min={1000}
+              max={5000}
+              value={customGoal}
+              onChange={(e) => setCustomGoal(e.target.value)}
+              placeholder={bodyPreview ? `Gợi ý: ${bodyPreview.suggested} kcal` : 'VD: 1800'}
+              className="glass-card-inner mt-1 w-full px-3.5 py-2.5 text-sm tabular-nums focus:border-emerald-500 focus:outline-none"
+            />
+          </label>
+
+          <div className="flex items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => router.push('/')}
+              className="glass-pill h-12 px-5 rounded-full text-xs font-semibold"
+            >
+              Về Việc nhà
+            </button>
+            <button
+              type="submit"
+              disabled={savingBody}
+              className="btn-luminous flex-1 h-12 rounded-full text-sm font-semibold disabled:opacity-50"
+            >
+              {savingBody ? 'Đang lưu...' : 'Lưu mục tiêu & Bắt đầu'}
+            </button>
+          </div>
+        </form>
       </div>
     );
   }
@@ -1103,8 +1467,16 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
             <CoachCharacter3D
               mood={coachMood}
               appearance={data.profile?.coach_appearance || DEFAULT_COACH_APPEARANCE}
-              phrases={data.profile?.coach_phrases || DEFAULT_COACH_PHRASES}
-              voiceGender={data.profile?.coach_voice_gender || 'female'}
+              phrases={
+                data.globalCoach?.coach_phrases ||
+                data.profile?.coach_phrases ||
+                DEFAULT_COACH_PHRASES
+              }
+              voiceGender={
+                data.globalCoach?.coach_voice_gender ||
+                data.profile?.coach_voice_gender ||
+                'female'
+              }
               globalCoach={data.globalCoach || DEFAULT_GLOBAL_COACH_CONFIG}
               customGlbUrl={data.profile?.custom_coach_glb_url || null}
               darkMode={darkMode}
@@ -1315,7 +1687,7 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
 
             {/* Exercise Burn */}
             <div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-medium text-zinc-400">Vận động đốt calo</div>
                   <div className="mt-1 flex items-baseline gap-1.5">
@@ -1325,21 +1697,30 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                     <span className="text-xs text-zinc-400">kcal</span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setManualTitle('');
-                    setManualKcal('');
-                    setManualModal('burn');
-                  }}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition active:scale-95 ${
-                    darkMode
-                      ? 'bg-white/[0.08] text-white hover:bg-white/[0.14]'
-                      : 'bg-[#F5F5F7] text-zinc-900 hover:bg-zinc-200/80'
-                  }`}
-                >
-                  <Flame className="h-3.5 w-3.5 text-amber-500" />+ Tập
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExerciseAiResult(null);
+                      setExerciseModalOpen(true);
+                    }}
+                    className="btn-luminous inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    Tính calo vận động
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualTitle('');
+                      setManualKcal('');
+                      setManualModal('burn');
+                    }}
+                    className="glass-pill inline-flex items-center gap-1 rounded-full px-3 py-2 text-xs font-semibold transition active:scale-95"
+                  >
+                    <Flame className="h-3.5 w-3.5 text-amber-500" />+ Tập
+                  </button>
+                </div>
               </div>
 
               <div className="mt-3.5 flex flex-wrap gap-2">
@@ -1361,13 +1742,9 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                         }),
                       });
                       await mutate();
-                      showToast('ok', `+${preset.calories} kcal (${preset.title})`);
+                      showWorkoutPraise(preset.calories, preset.title);
                     }}
-                    className={`rounded-full px-3 py-1.5 text-xs font-medium tabular-nums transition active:scale-95 ${
-                      darkMode
-                        ? 'bg-white/[0.05] text-zinc-300 hover:bg-white/[0.1]'
-                        : 'bg-[#F5F5F7] text-zinc-700 hover:bg-zinc-200/70'
-                    }`}
+                    className="glass-pill rounded-full px-3 py-1.5 text-xs font-medium tabular-nums transition hover:scale-[1.02] active:scale-95"
                   >
                     {preset.title} • {preset.calories}
                   </button>
@@ -1375,6 +1752,83 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
               </div>
             </div>
           </div>
+        </section>
+
+        {/* AI WORKOUT RECOMMENDATIONS CARD (WITH EXPLICIT AI DISCLAIMER) */}
+        <section className={`${cardSurface} p-5 sm:p-7`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-500">
+                <Sparkles className="h-3.5 w-3.5" />
+                Gợi ý thể dục bằng AI
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                {workoutSummary ||
+                  'Hành động đơn giản nên làm tiếp theo dựa trên lượng calo và BMI hiện tại của bạn.'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleFetchAiWorkoutSuggestions()}
+              disabled={loadingSuggestions}
+              className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition hover:scale-[1.02] active:scale-95 disabled:opacity-50"
+            >
+              {loadingSuggestions ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-500" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+              )}
+              {loadingSuggestions ? 'AI đang gợi ý...' : 'Cập nhật gợi ý AI'}
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {workoutSuggestions.map((item) => (
+              <div
+                key={item.title}
+                className="glass-card-inner flex flex-col justify-between gap-3 p-4"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold">{item.title}</span>
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-500 tabular-nums">
+                      ~{item.estimated_calories} kcal
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Cường độ {item.intensity} • {item.reason}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    haptic(15);
+                    await signedFetch('/api/health/logs', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        kind: 'calorie',
+                        type: 'burn',
+                        title: item.title,
+                        calories: item.estimated_calories,
+                        logged_date: effectiveDate,
+                      }),
+                    });
+                    await mutate();
+                    showWorkoutPraise(item.estimated_calories, item.title);
+                  }}
+                  className="glass-pill w-full rounded-full py-1.5 text-xs font-semibold text-emerald-500 transition hover:bg-emerald-500/15 active:scale-95"
+                >
+                  + Đã tập xong
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <p className="mt-3 text-[11px] text-amber-500/90">
+            * Lưu ý: Gợi ý bài tập và số calo do AI ước tính chỉ mang tính tham khảo, có thể có sai sót và không thay thế tư vấn y tế.
+          </p>
         </section>
 
         {/* TIER 3 — ACTIVITY TIMELINE & MÓN HAY ĂN */}
@@ -1766,22 +2220,47 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
               </label>
             ) : (
               <>
-                <label className="block">
-                  <span className="text-xs text-zinc-400">
-                    {manualModal === 'burn' ? 'Hoạt động' : 'Tên món ăn'}
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    value={manualTitle}
-                    onChange={(e) => setManualTitle(e.target.value)}
-                    placeholder={manualModal === 'burn' ? 'VD: Chạy bộ 30p' : 'VD: Cơm tấm sườn'}
-                    className={`mt-1.5 w-full rounded-2xl border px-3.5 py-2.5 text-sm ${
-                      darkMode ? 'border-white/10 bg-black text-white' : 'border-black/10 bg-[#F5F5F7]'
-                    }`}
-                    autoFocus
-                  />
-                </label>
+                <div className="space-y-2">
+                  <label className="block">
+                    <span className="text-xs text-zinc-400">
+                      {manualModal === 'burn' ? 'Hoạt động' : 'Tên món ăn'}
+                    </span>
+                    <div className="mt-1.5 flex gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={manualTitle}
+                        onChange={(e) => {
+                          setManualTitle(e.target.value);
+                          setFoodAiNote(null);
+                        }}
+                        placeholder={manualModal === 'burn' ? 'VD: Chạy bộ 30p' : 'VD: 1 tô phở bò tái'}
+                        className={`flex-1 rounded-2xl border px-3.5 py-2.5 text-sm ${
+                          darkMode ? 'border-white/10 bg-black text-white' : 'border-black/10 bg-[#F5F5F7]'
+                        }`}
+                        autoFocus
+                      />
+                      {manualModal === 'intake' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleEstimateFoodByName()}
+                          disabled={estimatingFood || !manualTitle.trim()}
+                          className="btn-luminous inline-flex shrink-0 items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
+                        >
+                          {estimatingFood ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5" />
+                          )}
+                          AI tính calo
+                        </button>
+                      )}
+                    </div>
+                  </label>
+                  {manualModal === 'intake' && foodAiNote && (
+                    <p className="text-[11px] text-emerald-500">{foodAiNote}</p>
+                  )}
+                </div>
 
                 <label className="block">
                   <span className="text-xs text-zinc-400">Calo (kcal)</span>
@@ -1835,7 +2314,129 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
         </div>
       )}
 
-      {/* SLIDE-OVER SETTINGS SHEET (HỒ SƠ & CALO | LỜI THOẠI 3D | QUẢN TRỊ 3D) */}
+      {/* AI EXERCISE CALORIE CALCULATOR MODAL ("TÍNH CALO VẬN ĐỘNG") */}
+      {exerciseModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-md sm:items-center sm:p-4"
+          style={{ paddingTop: 'calc(env(safe-area-inset-top, 20px) + 12px)' }}
+        >
+          <div className="glass-card w-full max-w-md space-y-4 rounded-b-none sm:rounded-[28px] p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+            <div className="flex items-center justify-between">
+              <div className="inline-flex items-center gap-2 text-base font-bold">
+                <Sparkles className="h-4 w-4 text-emerald-500" />
+                Tính calo vận động bằng AI
+              </div>
+              <button
+                type="button"
+                onClick={() => setExerciseModalOpen(false)}
+                className="glass-pill flex h-9 w-9 items-center justify-center rounded-full"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="glass-card-inner px-3.5 py-2 text-[11px] text-slate-400 tabular-nums">
+              Tính theo hồ sơ của bạn:{' '}
+              <strong className="text-slate-900 dark:text-white">
+                {currentWeightKg ? `${currentWeightKg}kg` : '--'} • {profileHeightCm}cm
+                {bmiInfo ? ` • BMI ${bmiInfo.bmi.toFixed(1)}` : ''}
+              </strong>
+            </div>
+
+            <label className="block">
+              <span className="text-xs text-slate-400">Môn thể thao / Bài tập</span>
+              <input
+                type="text"
+                value={sportName}
+                onChange={(e) => setSportName(e.target.value)}
+                placeholder="VD: Chạy bộ, Cầu lông, Đá bóng, Bơi lội..."
+                className="glass-card-inner mt-1.5 w-full px-3.5 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
+                autoFocus
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs text-slate-400">Thời gian chơi (phút)</span>
+              <input
+                type="number"
+                min={1}
+                max={600}
+                value={sportDuration}
+                onChange={(e) => setSportDuration(e.target.value)}
+                placeholder="30"
+                className="glass-card-inner mt-1.5 w-full px-3.5 py-2.5 text-sm font-semibold tabular-nums focus:border-emerald-500 focus:outline-none"
+              />
+            </label>
+
+            <div>
+              <span className="text-xs text-slate-400">Cường độ tập luyện</span>
+              <div className="mt-1.5 grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { key: 'light', label: 'Nhẹ' },
+                    { key: 'moderate', label: 'Vừa' },
+                    { key: 'vigorous', label: 'Mạnh' },
+                  ] as const
+                ).map((lvl) => (
+                  <button
+                    key={lvl.key}
+                    type="button"
+                    onClick={() => setSportIntensity(lvl.key)}
+                    className={`rounded-2xl py-2.5 text-xs font-bold transition ${
+                      sportIntensity === lvl.key
+                        ? 'btn-luminous'
+                        : 'glass-pill text-slate-500 dark:text-slate-300'
+                    }`}
+                  >
+                    {lvl.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleEstimateExerciseByAi()}
+              disabled={estimatingExercise || !sportName.trim()}
+              className="btn-luminous inline-flex w-full items-center justify-center gap-2 rounded-full py-3 text-sm font-semibold disabled:opacity-50"
+            >
+              {estimatingExercise ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              {estimatingExercise ? 'AI đang tính calo...' : 'Tính calo đã đốt'}
+            </button>
+
+            {exerciseAiResult && (
+              <div className="glass-card-inner space-y-3 p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-400">
+                    {exerciseAiResult.title}
+                  </span>
+                  <span className="text-2xl font-extrabold text-emerald-500 tabular-nums">
+                    -{exerciseAiResult.calories} kcal
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">{exerciseAiResult.note}</p>
+                <p className="text-[10px] text-amber-500/90">
+                  * Số calo do AI ước tính có thể chênh lệch nhẹ so với thực tế.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveAiExercise()}
+                  disabled={busyAction === 'save-ai-ex'}
+                  className="btn-luminous w-full rounded-full py-2.5 text-sm font-semibold disabled:opacity-50"
+                >
+                  {busyAction === 'save-ai-ex' ? 'Đang ghi nhận...' : 'Ghi nhận buổi tập'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SLIDE-OVER SETTINGS SHEET (ADMIN: HỒ SƠ | LỜI THOẠI 3D | QUẢN TRỊ 3D; MEMBER: CHỈ HỒ SƠ) */}
       {settingsOpen && (
         <div
           className="fixed inset-0 z-50 flex justify-end bg-black/70 backdrop-blur-md"
@@ -1871,38 +2472,38 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                 </button>
               </div>
 
-              <div
-                className={`grid gap-1 rounded-2xl p-1 text-xs font-semibold ${
-                  data.me.role === 'admin' ? 'grid-cols-3' : 'grid-cols-2'
-                } ${darkMode ? 'bg-[#141416]' : 'bg-black/[0.06]'}`}
-              >
-                <button
-                  type="button"
-                  onClick={() => setSettingsTab('profile')}
-                  className={`rounded-xl py-2 transition ${
-                    settingsTab === 'profile'
-                      ? darkMode
-                        ? 'bg-white text-black'
-                        : 'bg-white text-zinc-900 shadow-sm'
-                      : 'text-zinc-400 hover:text-zinc-200'
+              {data.me.role === 'admin' && (
+                <div
+                  className={`grid grid-cols-3 gap-1 rounded-2xl p-1 text-xs font-semibold ${
+                    darkMode ? 'bg-[#141416]' : 'bg-black/[0.06]'
                   }`}
                 >
-                  Hồ sơ &amp; Calo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSettingsTab('phrases')}
-                  className={`rounded-xl py-2 transition ${
-                    settingsTab === 'phrases'
-                      ? darkMode
-                        ? 'bg-white text-black'
-                        : 'bg-white text-zinc-900 shadow-sm'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  Lời thoại 3D
-                </button>
-                {data.me.role === 'admin' && (
+                  <button
+                    type="button"
+                    onClick={() => setSettingsTab('profile')}
+                    className={`rounded-xl py-2 transition ${
+                      settingsTab === 'profile'
+                        ? darkMode
+                          ? 'bg-white text-black'
+                          : 'bg-white text-zinc-900 shadow-sm'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Hồ sơ &amp; Calo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsTab('phrases')}
+                    className={`rounded-xl py-2 transition ${
+                      settingsTab === 'phrases'
+                        ? darkMode
+                          ? 'bg-white text-black'
+                          : 'bg-white text-zinc-900 shadow-sm'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Lời thoại 3D
+                  </button>
                   <button
                     type="button"
                     onClick={() => setSettingsTab('admin')}
@@ -1916,19 +2517,23 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                   >
                     Quản trị 3D
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             {/* Sheet Body */}
             <div className="flex-1 overflow-y-auto p-5 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
-              {settingsTab === 'phrases' || settingsTab === 'admin' ? (
+              {data.me.role === 'admin' && (settingsTab === 'phrases' || settingsTab === 'admin') ? (
                 <HealthCoachSettings
                   section={settingsTab}
                   userRole={data.me.role}
                   appearance={data.profile?.coach_appearance}
-                  phrases={data.profile?.coach_phrases}
-                  voiceGender={data.profile?.coach_voice_gender || 'female'}
+                  phrases={data.globalCoach?.coach_phrases || data.profile?.coach_phrases}
+                  voiceGender={
+                    data.globalCoach?.coach_voice_gender ||
+                    data.profile?.coach_voice_gender ||
+                    'female'
+                  }
                   globalCoach={data.globalCoach}
                   customGlbUrl={data.profile?.custom_coach_glb_url}
                   darkMode={darkMode}
@@ -2018,17 +2623,19 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                       </label>
                     </div>
 
-                    <div
-                      className={`rounded-2xl px-3.5 py-2.5 text-xs tabular-nums ${
-                        darkMode ? 'bg-white/[0.04] text-zinc-300' : 'bg-[#F5F5F7] text-zinc-700'
-                      }`}
-                    >
-                      BMR <strong>{bodyPreview.bmr}</strong> • TDEE{' '}
-                      <strong>{bodyPreview.tdee}</strong> • Gợi ý{' '}
-                      <strong className="text-emerald-500">
-                        {bodyPreview.suggested} kcal/ngày
-                      </strong>
-                    </div>
+                    {bodyPreview && (
+                      <div
+                        className={`rounded-2xl px-3.5 py-2.5 text-xs tabular-nums ${
+                          darkMode ? 'bg-white/[0.04] text-zinc-300' : 'bg-[#F5F5F7] text-zinc-700'
+                        }`}
+                      >
+                        BMR <strong>{bodyPreview.bmr}</strong> • TDEE{' '}
+                        <strong>{bodyPreview.tdee}</strong> • Gợi ý{' '}
+                        <strong className="text-emerald-500">
+                          {bodyPreview.suggested} kcal/ngày
+                        </strong>
+                      </div>
+                    )}
 
                     <label className="block">
                       <span className="text-xs text-zinc-400">
@@ -2038,7 +2645,7 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
                         type="number"
                         value={customGoal}
                         onChange={(e) => setCustomGoal(e.target.value)}
-                        placeholder={String(bodyPreview.suggested)}
+                        placeholder={bodyPreview ? String(bodyPreview.suggested) : 'VD: 1800'}
                         className={`mt-1 w-full rounded-2xl border px-3.5 py-2.5 text-sm tabular-nums ${
                           darkMode ? 'border-white/10 bg-black text-white' : 'border-black/10 bg-[#F5F5F7]'
                         }`}

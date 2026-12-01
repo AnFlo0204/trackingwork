@@ -27,6 +27,8 @@ export interface GlobalCoachConfig {
   version_timestamp: number | null;
   model_scale: number;
   model_y_offset: number;
+  coach_phrases?: CoachPhrases;
+  coach_voice_gender?: CoachVoiceGender;
 }
 
 export interface FrequentMealItem {

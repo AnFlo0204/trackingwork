@@ -13,6 +13,8 @@ import {
   FileSpreadsheet,
   Gift,
   KeyRound,
+  Lock,
+  Megaphone,
   Minus,
   PartyPopper,
   Pencil,
@@ -20,13 +22,16 @@ import {
   RotateCcw,
   Shield,
   Sliders,
+  Sparkles,
   Trash2,
+  Unlock,
   UserCheck,
   UserX,
   Users,
   Wallet,
 } from 'lucide-react';
 import type {
+  ChoreSessionItem,
   AssignedChoreItem,
   BonusRewardConfig,
   Chore,
@@ -50,6 +55,7 @@ import type { BonusTarget } from './AwardBonusModal';
 
 interface AdminPanelProps {
   chores: Chore[];
+  activeSessions?: ChoreSessionItem[];
   logs: ChoreLogItem[];
   members: ProfilePublic[];
   assignedChores: AssignedChoreItem[];
@@ -106,6 +112,7 @@ const RESET_DAYS = [
 
 export function AdminPanel({
   chores,
+  activeSessions = [],
   logs,
   members,
   assignedChores,
@@ -611,9 +618,208 @@ export function AdminPanel({
   }
 
   const [desktopRightSection, setDesktopRightSection] = useState<'members' | 'chores' | 'assign' | 'data'>('members');
+  const [broadcastTitle, setBroadcastTitle] = useState('');
+  const [broadcastMsg, setBroadcastMsg] = useState('');
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
+  const [unlockingSessionId, setUnlockingSessionId] = useState<string | null>(null);
+
+  async function handleSendBroadcast(e: FormEvent) {
+    e.preventDefault();
+    if (!broadcastMsg.trim()) return;
+    setSendingBroadcast(true);
+    setFeedback(null);
+    try {
+      const res = await signedFetch('/api/admin/broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: broadcastTitle.trim() || 'Thông báo từ Quản trị viên',
+          message: broadcastMsg.trim(),
+        }),
+      });
+      const json = (await res.json()) as { count?: number; error?: string };
+      if (!res.ok) throw new Error(json.error || 'Không thể gửi thông báo.');
+      setBroadcastTitle('');
+      setBroadcastMsg('');
+      setFeedback({ type: 'ok', text: `Đã gửi thông báo tới ${json.count ?? 0} thành viên!` });
+      await onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi gửi thông báo.',
+      });
+    } finally {
+      setSendingBroadcast(false);
+    }
+  }
+
+  async function handleForceUnlockSession(sessionId: string) {
+    setUnlockingSessionId(sessionId);
+    setFeedback(null);
+    try {
+      const res = await signedFetch(
+        `/api/chores/start?sessionId=${encodeURIComponent(sessionId)}`,
+        { method: 'DELETE' },
+      );
+      if (!res.ok) throw new Error('Không thể mở khóa ca này.');
+      setFeedback({ type: 'ok', text: 'Đã mở khóa khẩn cấp ca đang làm.' });
+      await onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi mở khóa ca.',
+      });
+    } finally {
+      setUnlockingSessionId(null);
+    }
+  }
+
+  const activeMemberCount = members.filter((m) => m.is_active).length;
+  const activeChoreCount = chores.filter((c) => c.is_active).length;
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-5">
+      {/* VISIONOS ADMIN COMMAND CENTER: LIVE KPIS + BROADCAST + ACTIVE LOCKS */}
+      <section className="glass-card p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-emerald-500">
+              <Shield className="h-3.5 w-3.5" />
+              Trung tâm Quản trị
+            </span>
+            <h2 className="mt-1 text-xl font-extrabold tracking-tight">
+              Điều hành toàn bộ hệ thống
+            </h2>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href="/api/admin/export-csv"
+              className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition hover:scale-[1.02]"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-500" />
+              Xuất CSV
+            </a>
+            <a
+              href="/health"
+              className="btn-luminous inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Quản trị 3D &amp; Thoại
+            </a>
+          </div>
+        </div>
+
+        {/* 4 Live KPI Glass Tiles */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="glass-card-inner p-3.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Thành viên
+            </div>
+            <div className="mt-1 text-2xl font-extrabold tabular-nums">{activeMemberCount}</div>
+          </div>
+          <div className="glass-card-inner p-3.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Việc đang bật
+            </div>
+            <div className="mt-1 text-2xl font-extrabold tabular-nums">{activeChoreCount}</div>
+          </div>
+          <div className="glass-card-inner p-3.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Ca đang khóa
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-amber-500 tabular-nums">
+              {activeSessions.length}
+            </div>
+          </div>
+          <div className="glass-card-inner p-3.5">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Quỹ chung
+            </div>
+            <div className="mt-1 text-2xl font-extrabold text-emerald-500 tabular-nums">
+              {sharedPartyFund.balance.toLocaleString('vi-VN')}đ
+            </div>
+          </div>
+        </div>
+
+        {/* Active Locked Sessions & Broadcast Notice */}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {/* Broadcast Announcement to All Members */}
+          <form onSubmit={handleSendBroadcast} className="glass-card-inner p-4 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-bold">
+              <Megaphone className="h-4 w-4 text-emerald-500" />
+              Gửi thông báo toàn nhà
+            </div>
+            <input
+              type="text"
+              value={broadcastTitle}
+              onChange={(e) => setBroadcastTitle(e.target.value)}
+              placeholder="Tiêu đề (VD: Lịch tổng vệ sinh cuối tuần)"
+              className="w-full rounded-xl border border-black/10 bg-white/70 px-3 py-2 text-xs dark:border-white/10 dark:bg-black/40"
+            />
+            <div className="flex gap-2">
+              <input
+                type="text"
+                required
+                value={broadcastMsg}
+                onChange={(e) => setBroadcastMsg(e.target.value)}
+                placeholder="Nhập nội dung thông báo gửi tới mọi thành viên..."
+                className="flex-1 rounded-xl border border-black/10 bg-white/70 px-3 py-2 text-xs dark:border-white/10 dark:bg-black/40"
+              />
+              <button
+                type="submit"
+                disabled={sendingBroadcast || !broadcastMsg.trim()}
+                className="btn-luminous shrink-0 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
+              >
+                {sendingBroadcast ? 'Đang gửi...' : 'Gửi ngay'}
+              </button>
+            </div>
+          </form>
+
+          {/* Active Chore Locks Management */}
+          <div className="glass-card-inner p-4 space-y-2.5">
+            <div className="flex items-center justify-between text-xs font-bold">
+              <span className="inline-flex items-center gap-2">
+                <Lock className="h-4 w-4 text-amber-500" />
+                Ca việc đang được khóa ({activeSessions.length})
+              </span>
+            </div>
+            {activeSessions.length === 0 ? (
+              <p className="py-2 text-xs text-slate-400">
+                Hiện không có thành viên nào đang khóa ca làm việc.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-36 overflow-y-auto">
+                {activeSessions.map((sess) => {
+                  const choreTitle =
+                    chores.find((c) => c.id === sess.chore_id)?.title || 'Việc nhà';
+                  return (
+                    <div
+                      key={sess.id}
+                      className="flex items-center justify-between gap-2 rounded-xl bg-white/50 px-3 py-2 text-xs dark:bg-white/[0.04]"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-bold">{sess.member_name}</span>
+                        <span className="text-slate-400"> đang làm </span>
+                        <span className="font-semibold">{choreTitle}</span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={unlockingSessionId === sess.id}
+                        onClick={() => void handleForceUnlockSession(sess.id)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-500 hover:bg-rose-500/25"
+                      >
+                        <Unlock className="h-3 w-3" />
+                        Mở khóa
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
       {/* Mobile Sub-Navigation (< 768px) */}
       <div className="md:hidden grid grid-cols-5 gap-1 bg-[#F3F4F6] dark:bg-[#1E293B] p-1 rounded-2xl border border-[#E5E7EB] dark:border-[#334155]">
         {(

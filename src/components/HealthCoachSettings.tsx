@@ -373,17 +373,16 @@ export function HealthCoachSettings({
       };
       setDraftPhrases(nextPhrases);
 
-      await signedFetch('/api/health/profile', {
+      await signedFetch('/api/health/global-coach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode: 'coach',
+          action: 'save_phrases',
           coach_phrases: nextPhrases,
-          coach_appearance: draftAppearance,
           coach_voice_gender: draftVoiceGender,
         }),
       });
-      setStatusMsg('Đã gắn tệp âm thanh riêng tư cho câu thoại.');
+      setStatusMsg('Đã gắn tệp âm thanh toàn web cho câu thoại.');
       await onSaved();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Lỗi tải âm thanh.');
@@ -408,13 +407,12 @@ export function HealthCoachSettings({
         ),
       };
       setDraftPhrases(nextPhrases);
-      await signedFetch('/api/health/profile', {
+      await signedFetch('/api/health/global-coach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode: 'coach',
+          action: 'save_phrases',
           coach_phrases: nextPhrases,
-          coach_appearance: draftAppearance,
           coach_voice_gender: draftVoiceGender,
         }),
       });
@@ -429,22 +427,21 @@ export function HealthCoachSettings({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const res = await signedFetch('/api/health/profile', {
+      const res = await signedFetch('/api/health/global-coach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mode: 'coach',
+          action: 'save_phrases',
           coach_phrases: draftPhrases,
-          coach_appearance: draftAppearance,
           coach_voice_gender: draftVoiceGender,
         }),
       });
       const json = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(json.error || 'Không thể lưu tùy chỉnh Coach.');
-      setStatusMsg('Đã lưu giọng nói & lời thoại cá nhân!');
+      if (!res.ok) throw new Error(json.error || 'Không thể lưu lời thoại 3D.');
+      setStatusMsg('Đã đồng bộ giọng nói & lời thoại 3D toàn web!');
       await onSaved();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi lưu cài đặt Coach.');
+      setErrorMsg(err instanceof Error ? err.message : 'Lỗi lưu lời thoại 3D.');
     } finally {
       setSavingPersonal(false);
     }
@@ -598,7 +595,17 @@ export function HealthCoachSettings({
     );
   }
 
-  // --- TAB: LỜI THOẠI 3D (PERSONAL VOICE + PHRASES + APPEARANCE) ---
+  // --- TAB: LỜI THOẠI 3D (ADMIN ONLY) ---
+  if (!isAdmin) {
+    return (
+      <div className={cardClass}>
+        <p className="text-sm text-zinc-400">
+          Mục Lời thoại 3D chỉ dành cho Quản trị viên.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       {/* VIETNAMESE NEURAL VOICE SELECTOR */}

@@ -136,8 +136,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ profile: updated });
     }
 
-    // Coach-only customization update (private per user_id)
+    // Coach-only customization update (Admin only)
     if (body.mode === 'coach') {
+      if (me.role !== 'admin') {
+        return NextResponse.json(
+          { error: 'Chỉ Quản trị viên mới có quyền chỉnh sửa Coach 3D & lời thoại.' },
+          { status: 403 },
+        );
+      }
       const patch: Record<string, unknown> = { updated_at: nowIso };
       if (body.coach_phrases !== undefined) {
         patch.coach_phrases = sanitizePhrasesForUser(body.coach_phrases, me.id);

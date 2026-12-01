@@ -49,6 +49,12 @@ export async function POST(req: Request) {
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  if (session.profile.role !== 'admin') {
+    return NextResponse.json(
+      { error: 'Chỉ Quản trị viên mới có quyền chỉnh sửa âm thanh lời thoại 3D.' },
+      { status: 403 },
+    );
+  }
   const me = session.profile;
 
   const verified = await verifySignedRequest(req, session);
@@ -82,11 +88,11 @@ export async function POST(req: Request) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    const storagePath = `${me.id}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+    const storagePath = `coach-audio/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
     const supabase = getSupabaseAdmin();
 
     const { error: uploadErr } = await supabase.storage
-      .from('health-audio')
+      .from('global-assets')
       .upload(storagePath, buffer, {
         contentType: mimeForExt(ext),
         cacheControl: '31536000',
@@ -100,13 +106,13 @@ export async function POST(req: Request) {
       );
     }
 
-    const { data: signedData } = await supabase.storage
-      .from('health-audio')
-      .createSignedUrl(storagePath, 3600);
+    const { data: pubData } = supabase.storage
+      .from('global-assets')
+      .getPublicUrl(storagePath);
 
     return NextResponse.json({
       audioPath: storagePath,
-      audioUrl: signedData?.signedUrl || null,
+      audioUrl: pubData.publicUrl,
     });
   } catch (err) {
     console.error('Upload coach audio error:', err);
@@ -119,6 +125,12 @@ export async function DELETE(req: Request) {
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  if (session.profile.role !== 'admin') {
+    return NextResponse.json(
+      { error: 'Chỉ Quản trị viên mới có quyền chỉnh sửa âm thanh lời thoại 3D.' },
+      { status: 403 },
+    );
+  }
   const me = session.profile;
 
   const verified = await verifySignedRequest(req, session);
@@ -127,12 +139,16 @@ export async function DELETE(req: Request) {
   try {
     const body = JSON.parse(verified.rawText || '{}') as { audioPath?: string };
     const audioPath = typeof body.audioPath === 'string' ? body.audioPath.trim() : '';
-    if (!audioPath || !audioPath.startsWith(`${me.id}/`)) {
+    const isGlobal = audioPath.startsWith('coach-audio/');
+    const isLegacyOwn = audioPath.startsWith(`${me.id}/`);
+    if (!audioPath || (!isGlobal && !isLegacyOwn)) {
       return NextResponse.json({ error: 'Đường dẫn âm thanh không hợp lệ.' }, { status: 400 });
     }
 
     const supabase = getSupabaseAdmin();
-    await supabase.storage.from('health-audio').remove([audioPath]);
+    await supabase.storage
+      .from(isGlobal ? 'global-assets' : 'health-audio')
+      .remove([audioPath]);
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('Delete coach audio error:', err);
