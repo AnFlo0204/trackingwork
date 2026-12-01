@@ -13,7 +13,6 @@ import {
   LogOut,
   Moon,
   RefreshCw,
-  Scale,
   Shield,
   Sun,
   Wallet,
@@ -535,7 +534,7 @@ export function HouseholdApp({
         style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}
       >
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 pb-3 sm:px-6">
-          {/* Left: Luminous Segmented Hub Switcher (Việc nhà | Cân nặng) */}
+          {/* Left: Luminous Segmented Hub Switcher (Việc nhà | Sức khỏe) */}
           <div className="glass-pill inline-flex shrink-0 items-center rounded-full p-1 text-xs font-semibold">
             <span className="btn-luminous rounded-full px-3.5 py-1.5">
               Việc nhà
@@ -546,10 +545,9 @@ export function HouseholdApp({
                 haptic(10);
                 router.push('/health');
               }}
-              className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-emerald-500 font-bold transition hover:bg-emerald-500/10"
+              className="rounded-full px-3.5 py-1.5 text-slate-600 transition hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
             >
-              <Scale className="h-3.5 w-3.5" />
-              <span>Cân nặng</span>
+              Sức khỏe
             </button>
           </div>
 

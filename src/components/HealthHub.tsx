@@ -2060,23 +2060,35 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
       </main>
 
       {/* FLOATING VISIONOS LIQUID GLASS DOCK */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-3 pb-[calc(1.1rem+env(safe-area-inset-bottom))]">
-        <div className="glass-dock pointer-events-auto flex items-center gap-1.5 rounded-full p-1.5">
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center px-2.5 pb-[calc(1.1rem+env(safe-area-inset-bottom))]">
+        <div className="glass-dock pointer-events-auto flex max-w-full items-center gap-1 sm:gap-1.5 rounded-full p-1.5">
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="btn-luminous inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs sm:text-sm font-semibold"
+            className="btn-luminous inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold"
           >
             <Camera className="h-4 w-4" />
             Chụp AI
           </button>
           <button
             type="button"
+            onClick={() => {
+              setManualWeight(currentWeightKg ? String(currentWeightKg) : '');
+              setManualModal('weight');
+            }}
+            className="glass-pill inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-3 sm:px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-emerald-500 transition hover:scale-[1.02] hover:bg-emerald-500/20 active:scale-95"
+          >
+            <Scale className="h-4 w-4" />
+            <span>Cân nặng</span>
+          </button>
+          <button
+            type="button"
             onClick={() => galleryInputRef.current?.click()}
-            className="glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition hover:scale-[1.02] active:scale-95"
+            className="glass-pill inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 sm:px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition hover:scale-[1.02] active:scale-95"
           >
             <ImagePlus className="h-4 w-4 text-emerald-500" />
-            Tải ảnh AI
+            <span className="hidden xs:inline sm:inline">Tải ảnh</span>
+            <span className="xs:hidden sm:hidden">Ảnh</span>
           </button>
           <button
             type="button"
@@ -2089,7 +2101,7 @@ export function HealthHub({ initialAuthed = true }: { initialAuthed?: boolean })
               setFoodAiNote(null);
               setManualModal('intake');
             }}
-            className="glass-pill inline-flex items-center gap-1 rounded-full px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition hover:scale-[1.02] active:scale-95"
+            className="glass-pill inline-flex shrink-0 items-center gap-1 rounded-full px-3 sm:px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition hover:scale-[1.02] active:scale-95"
           >
             <Plus className="h-4 w-4" />
             Nhập tay

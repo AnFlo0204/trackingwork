@@ -108,8 +108,47 @@ function CustomGlbModel({
       }
     });
 
-    // Compute Box3, auto-scale to uniform 1.8 unit height, and center inside camera view
-    const box = new THREE.Box3().setFromObject(cloned);
+    // Compute true world-space bounds (properly skinning SkinnedMeshes after skeleton.update())
+    const box = new THREE.Box3();
+    const tmpVec = new THREE.Vector3();
+    cloned.traverse((obj) => {
+      const skinned = obj as THREE.SkinnedMesh;
+      if (skinned.isSkinnedMesh && skinned.skeleton) {
+        skinned.skeleton.update();
+        const pos = skinned.geometry?.attributes?.position;
+        if (pos && pos.count > 0 && typeof skinned.getVertexPosition === 'function') {
+          const step = Math.max(1, Math.floor(pos.count / 1200));
+          for (let i = 0; i < pos.count; i += step) {
+            skinned.getVertexPosition(i, tmpVec);
+            tmpVec.applyMatrix4(skinned.matrixWorld);
+            if (Number.isFinite(tmpVec.x) && Number.isFinite(tmpVec.y) && Number.isFinite(tmpVec.z)) {
+              box.expandByPoint(tmpVec);
+            }
+          }
+        }
+      } else if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.geometry?.computeBoundingBox();
+        if (mesh.geometry?.boundingBox) {
+          box.union(mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld));
+        }
+      }
+    });
+
+    if (box.isEmpty()) {
+      cloned.traverse((obj) => {
+        if ((obj as THREE.Bone).isBone) {
+          obj.getWorldPosition(tmpVec);
+          if (Number.isFinite(tmpVec.x) && Number.isFinite(tmpVec.y) && Number.isFinite(tmpVec.z)) {
+            box.expandByPoint(tmpVec);
+          }
+        }
+      });
+    }
+    if (box.isEmpty()) {
+      box.setFromObject(cloned);
+    }
+
     const size = new THREE.Vector3();
     const center = new THREE.Vector3();
     box.getSize(size);
@@ -118,7 +157,7 @@ function CustomGlbModel({
     const maxDim = Math.max(size.y, size.x, size.z);
     const normScale =
       Number.isFinite(maxDim) && maxDim > 0.0001
-        ? THREE.MathUtils.clamp(1.8 / (size.y > 0.001 ? size.y : maxDim), 0.001, 500)
+        ? THREE.MathUtils.clamp(1.85 / (size.y > 0.001 ? size.y : maxDim), 0.0005, 500)
         : 1.0;
 
     const wrapper = new THREE.Group();
